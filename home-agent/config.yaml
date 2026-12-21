@@ -1,0 +1,67 @@
+name: Home Agent
+description: Dual-harness AI workbench for Home Assistant powered by Google Antigravity (agy) and Pi Coding Agent (pi + PI WEB) with remote multi-session UIs
+version: "0.1.0"
+slug: home-agent
+url: https://github.com/cmmichael/ha-agent-apps
+arch:
+  - amd64
+  - aarch64
+host_uts: true
+timeout: 30
+ingress: true
+ingress_port: 8099
+ingress_stream: true
+panel_icon: mdi:robot-excited
+panel_title: Home Agent
+homeassistant_api: true
+auth_api: true
+hassio_api: true
+hassio_role: manager
+map:
+  - homeassistant_config:rw
+  - ssl:ro
+  - share:rw
+  - media:rw
+  - addon_config:rw
+  - backup:ro
+backup_exclude:
+  - "cache/*"
+  - "npm-cache/*"
+options:
+  default_ui: switcher
+  working_directory: /homeassistant
+  enable_pi_web: true
+  pi_web_allowed_hosts: []
+  enable_agy_remote_control: true
+  agy_remote_name: ""
+  enable_agy_hub: false
+  agy_default_mode: accept-edits
+  agy_default_model: ""
+  gemini_api_key: ""
+  enable_ha_mcp: true
+  terminal_font_size: 14
+  terminal_theme: dark
+  terminal_persistence: true
+  extra_npm_packages: []
+  debug_logging: false
+schema:
+  default_ui: list(switcher|pi_web|agy_hub|terminal)
+  working_directory: str
+  enable_pi_web: bool
+  pi_web_allowed_hosts:
+    - str?
+  enable_agy_remote_control: bool
+  agy_remote_name: str?
+  enable_agy_hub: bool
+  agy_default_mode: list(default|accept-edits|auto|plan)
+  agy_default_model: str?
+  gemini_api_key: password?
+  enable_ha_mcp: bool
+  terminal_font_size: int(10,24)
+  terminal_theme: list(dark|light)
+  terminal_persistence: bool
+  extra_npm_packages:
+    - str?
+  debug_logging: bool
+environment:
+  TERM: xterm-256color

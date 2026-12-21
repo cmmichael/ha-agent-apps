@@ -1,0 +1,109 @@
+"""Unit tests for Home Agent boot provisioning."""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import tempfile
+import unittest
+
+ROOTFS = pathlib.Path(__file__).resolve().parents[1] / "rootfs"
+sys.path.insert(0, str(ROOTFS / "usr/local/lib/home-agent"))
+
+from config import AppOptions, read_json_safe  # noqa: E402
+from provision import (  # noqa: E402
+    RuntimePaths,
+    configure_antigravity,
+    configure_pi_and_web,
+    render_nginx_config,
+    setup_persistent_links,
+    sync_agent_instructions,
+    write_runtime_env,
+)
+
+
+class TestProvision(unittest.TestCase):
+    def _make_paths(self, tmp: str) -> RuntimePaths:
+        base = pathlib.Path(tmp)
+        return RuntimePaths(
+            home_dir=base / "root",
+            data_dir=base / "data",
+            run_dir=base / "run",
+            share_dir=ROOTFS / "usr/local/share/home-agent",
+            mcp_launcher=pathlib.Path("/usr/local/bin/ha-mcp-launch"),
+        )
+
+    def test_persistent_links_and_dual_harness_config(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self._make_paths(tmp)
+            workdir = pathlib.Path(tmp) / "homeassistant"
+            opts = AppOptions(
+                working_directory=str(workdir),
+                agy_remote_name="my-ha-box",
+                agy_default_mode="auto",
+                agy_default_model="gemini-4-neon",
+                pi_web_allowed_hosts=("ha.example.com",),
+                gemini_api_key="test-key-123",
+                enable_ha_mcp=True,
+            )
+
+            setup_persistent_links(paths)
+            self.assertTrue((paths.home_dir / ".gemini").is_symlink())
+            self.assertTrue((paths.home_dir / ".pi").is_symlink())
+            self.assertTrue((paths.home_dir / ".pi-web").is_symlink())
+            self.assertTrue((paths.home_dir / ".config/pi-web").is_symlink())
+
+            configure_antigravity(opts, paths)
+            agy_cfg = read_json_safe(paths.gemini_state / "config/config.json")
+            self.assertEqual(agy_cfg["userSettings"]["cliRemoteControlHostname"], "my-ha-box")
+            agy_settings = read_json_safe(paths.gemini_state / "antigravity-cli/settings.json")
+            self.assertEqual(agy_settings["defaultMode"], "auto")
+            self.assertEqual(agy_settings["model"], "gemini-4-neon")
+            agy_mcp = read_json_safe(paths.gemini_state / "config/mcp_config.json")
+            self.assertEqual(agy_mcp["mcpServers"]["homeassistant"]["command"], "/usr/local/bin/ha-mcp-launch")
+            self.assertFalse(agy_mcp["mcpServers"]["homeassistant"]["disabled"])
+
+            configure_pi_and_web(opts, paths)
+            pi_mcp = read_json_safe(paths.pi_state / "agent/mcp.json")
+            self.assertTrue(pi_mcp["mcpServers"]["homeassistant"]["enabled"])
+            pi_web_cfg = read_json_safe(paths.pi_web_config_dir / "config.json")
+            self.assertEqual(pi_web_cfg["hostAccess"], {"mode": "restricted", "hosts": ["ha.example.com"]})
+            self.assertIn(str(workdir), pi_web_cfg["pathAccess"]["allowedPaths"])
+
+            write_runtime_env(opts, paths)
+            secrets_file = paths.run_dir / "secrets.env"
+            self.assertEqual(secrets_file.stat().st_mode & 0o777, 0o600)
+            self.assertIn("GEMINI_API_KEY", secrets_file.read_text(encoding="utf-8"))
+
+    def test_instructions_preserve_user_file(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self._make_paths(tmp)
+            workdir = pathlib.Path(tmp) / "homeassistant"
+            opts = AppOptions(working_directory=str(workdir))
+            setup_persistent_links(paths)
+
+            sync_agent_instructions(opts, paths)
+            user_md = workdir / ".home-agent/AGENTS.user.md"
+            user_md.write_text("Custom rule: never touch bedroom lights at night.\n", encoding="utf-8")
+
+            sync_agent_instructions(opts, paths)
+            self.assertIn("never touch bedroom lights", (paths.gemini_state / "GEMINI.md").read_text(encoding="utf-8"))
+            self.assertIn("never touch bedroom lights", (paths.pi_state / "agent/AGENTS.md").read_text(encoding="utf-8"))
+
+    def test_nginx_config_renders_routes(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self._make_paths(tmp)
+            paths.run_dir.mkdir(parents=True)
+            opts = AppOptions(default_ui="switcher", enable_pi_web=True, enable_agy_hub=True)
+            conf_path = render_nginx_config(opts, paths)
+            text = conf_path.read_text(encoding="utf-8")
+            self.assertIn("location ^~ /pi/", text)
+            self.assertIn("proxy_set_header Host $http_host;", text)
+            self.assertIn("proxy_set_header Origin $http_origin;", text)
+            self.assertIn("location ^~ /terminal/", text)
+            self.assertIn("location ^~ /agy-hub/", text)
+            self.assertIn("location = /healthz", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -1,0 +1,49 @@
+configuration:
+  default_ui:
+    name: Default Ingress UI
+    description: Which interface loads first when opening Home Agent from the Home Assistant sidebar (Workspace Switcher, PI WEB, Antigravity Hub, or Terminal).
+  working_directory:
+    name: Working directory
+    description: Default project directory opened by Pi, Antigravity, and the terminal (normally /homeassistant).
+  enable_pi_web:
+    name: Enable PI WEB
+    description: Run the persistent multi-session PI WEB server and session daemon for Pi Coding Agent inside Home Assistant Ingress.
+  pi_web_allowed_hosts:
+    name: PI WEB allowed hostnames
+    description: Optional hostname allowlist for PI WEB (e.g. home.example.com). Leave empty to allow any hostname behind Home Assistant Ingress.
+  enable_agy_remote_control:
+    name: Enable Antigravity Remote Control
+    description: Automatically run the Antigravity shared server with Remote Control so you can drive this box from antigravity.google.com and Antigravity Mobile once signed in.
+  agy_remote_name:
+    name: Antigravity machine name
+    description: Custom display name for this Home Assistant server in Antigravity Remote Control. Leave blank to use the host's hostname.
+  enable_agy_hub:
+    name: Enable Antigravity Local Web Hub
+    description: Run Antigravity's local web UI server (agy --hub) on localhost inside the container.
+  agy_default_mode:
+    name: Antigravity default execution mode
+    description: Default permission/execution mode written for Antigravity CLI sessions (default, accept-edits, auto, or plan).
+  agy_default_model:
+    name: Antigravity default model
+    description: Optional default model override for Antigravity CLI (leave blank to use your account default).
+  gemini_api_key:
+    name: Gemini API key
+    description: Optional Google AI Studio Gemini API key exported to Pi and available to shell sessions (never written to /homeassistant).
+  enable_ha_mcp:
+    name: Enable Home Assistant MCP server
+    description: Automatically configure hass-mcp for both Antigravity and Pi using runtime Supervisor authentication (tokens are never persisted to disk).
+  terminal_font_size:
+    name: Terminal font size
+    description: Font size in pixels for the built-in web terminal (10-24).
+  terminal_theme:
+    name: Terminal theme
+    description: Color theme for the built-in web terminal and workspace switcher (dark or light).
+  terminal_persistence:
+    name: Persist terminal session with tmux
+    description: Keep the web terminal shell alive in tmux across browser reloads and disconnects.
+  extra_npm_packages:
+    name: Extra global npm packages
+    description: Optional list of additional npm packages (such as extra MCP servers or Pi extensions) installed into persistent storage on startup.
+  debug_logging:
+    name: Debug logging
+    description: Enable verbose startup and supervisor diagnostics in the Home Agent log (secrets are still redacted).

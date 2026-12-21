@@ -1,0 +1,223 @@
+#!/usr/bin/env python3
+"""Minimal zero-dependency WebSocket client for the Home Assistant Supervisor API.
+
+Examples:
+  ha-ws '{"type":"config/entity_registry/list"}'
+  ha-ws '{"type":"lovelace/config"}' --timeout 30
+  echo '[{"type":"config/area_registry/list"},{"type":"config/floor_registry/list"}]' | ha-ws -
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import socket
+import struct
+import sys
+import time
+from typing import Any
+
+
+class WebSocketError(RuntimeError):
+    """Raised on connection, framing, protocol, or authentication errors."""
+
+
+class SimpleHAWebSocket:
+    """RFC 6455 client tailored to Home Assistant's /core/websocket endpoint."""
+
+    def __init__(self, host: str, port: int, path: str, connect_timeout: float = 15.0) -> None:
+        self._sock = socket.create_connection((host, port), timeout=connect_timeout)
+        self._buf = bytearray()
+        self._handshake(host, port, path)
+
+    def _handshake(self, host: str, port: int, path: str) -> None:
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        host_header = f"{host}:{port}" if port != 80 else host
+        req = (
+            f"GET {path} HTTP/1.1\r\n"
+            f"Host: {host_header}\r\n"
+            "Upgrade: websocket\r\n"
+            "Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n"
+        ).encode("ascii")
+        self._sock.sendall(req)
+
+        while b"\r\n\r\n" not in self._buf:
+            chunk = self._sock.recv(4096)
+            if not chunk:
+                raise WebSocketError("WebSocket handshake closed prematurely")
+            self._buf.extend(chunk)
+
+        sep = self._buf.index(b"\r\n\r\n")
+        header_block = bytes(self._buf[:sep]).decode("latin1", errors="replace")
+        del self._buf[: sep + 4]
+
+        status_line = header_block.splitlines()[0] if header_block else ""
+        if " 101 " not in f"{status_line} ":
+            raise WebSocketError(f"Unexpected WebSocket upgrade status: {status_line}")
+
+    def _read_exact(self, count: int, deadline: float) -> bytes:
+        while len(self._buf) < count:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Timed out waiting for Home Assistant WebSocket response")
+            self._sock.settimeout(remaining)
+            chunk = self._sock.recv(max(4096, count - len(self._buf)))
+            if not chunk:
+                raise WebSocketError("WebSocket connection closed by peer")
+            self._buf.extend(chunk)
+        out = bytes(self._buf[:count])
+        del self._buf[:count]
+        return out
+
+    def send_frame(self, payload: bytes, opcode: int = 0x1) -> None:
+        mask = os.urandom(4)
+        length = len(payload)
+        header = bytearray([0x80 | opcode])
+        if length < 126:
+            header.append(0x80 | length)
+        elif length < 65536:
+            header.append(0x80 | 126)
+            header.extend(struct.pack("!H", length))
+        else:
+            header.append(0x80 | 127)
+            header.extend(struct.pack("!Q", length))
+        header.extend(mask)
+        masked = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+        self._sock.sendall(bytes(header) + masked)
+
+    def send_json(self, obj: dict[str, Any]) -> None:
+        self.send_frame(json.dumps(obj, separators=(",", ":")).encode("utf-8"), opcode=0x1)
+
+    def recv_json(self, timeout: float) -> dict[str, Any]:
+        deadline = time.monotonic() + timeout
+        fragments: list[bytes] = []
+
+        while True:
+            b1, b2 = self._read_exact(2, deadline)
+            fin = bool(b1 & 0x80)
+            opcode = b1 & 0x0F
+            masked = bool(b2 & 0x80)
+            length = b2 & 0x7F
+
+            if length == 126:
+                length = struct.unpack("!H", self._read_exact(2, deadline))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", self._read_exact(8, deadline))[0]
+
+            mask_key = self._read_exact(4, deadline) if masked else b""
+            payload = self._read_exact(length, deadline)
+            if masked:
+                payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
+
+            if opcode == 0x8:  # Close frame
+                code = struct.unpack("!H", payload[:2])[0] if len(payload) >= 2 else 1005
+                reason = payload[2:].decode("utf-8", errors="replace") if len(payload) > 2 else ""
+                raise WebSocketError(f"WebSocket closed (code={code} {reason})".strip())
+            if opcode == 0x9:  # Ping -> Pong
+                self.send_frame(payload, opcode=0xA)
+                continue
+            if opcode == 0xA:  # Pong
+                continue
+            if opcode in (0x0, 0x1, 0x2):
+                fragments.append(payload)
+                if fin:
+                    raw = b"".join(fragments).decode("utf-8")
+                    return json.loads(raw)
+
+    def close(self) -> None:
+        try:
+            self.send_frame(struct.pack("!H", 1000), opcode=0x8)
+        except Exception:
+            pass
+        try:
+            self._sock.close()
+        except Exception:
+            pass
+
+
+def parse_commands(source: str) -> list[dict[str, Any]]:
+    if source == "-":
+        raw = sys.stdin.read()
+    elif os.path.isfile(source):
+        with open(source, "r", encoding="utf-8") as handle:
+            raw = handle.read()
+    else:
+        raw = source
+
+    data = json.loads(raw)
+    if isinstance(data, dict):
+        return [data]
+    if isinstance(data, list) and all(isinstance(item, dict) for item in data):
+        return data
+    raise ValueError("Input must be a JSON object or a JSON array of objects")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Send JSON commands to Home Assistant's WebSocket API.")
+    parser.add_argument("input", help="Inline JSON object/array, path to a JSON file, or '-' for stdin")
+    parser.add_argument("--timeout", type=float, default=60.0, help="Per-command timeout in seconds (default: 60)")
+    parser.add_argument("--keep-going", action="store_true", help="Continue remaining commands after a failed reply")
+    args = parser.parse_args(argv)
+
+    if args.timeout <= 0:
+        print("Error: --timeout must be positive", file=sys.stderr)
+        return 2
+
+    token = os.environ.get("HA_TOKEN") or os.environ.get("SUPERVISOR_TOKEN") or ""
+    if not token:
+        print("Error: SUPERVISOR_TOKEN or HA_TOKEN environment variable is required", file=sys.stderr)
+        return 2
+
+    try:
+        commands = parse_commands(args.input)
+    except Exception as exc:
+        print(f"Error parsing commands: {exc}", file=sys.stderr)
+        return 2
+
+    host = os.environ.get("HA_WS_HOST", "supervisor")
+    port = int(os.environ.get("HA_WS_PORT", "80"))
+    path = os.environ.get("HA_WS_PATH", "/core/websocket")
+
+    ws: SimpleHAWebSocket | None = None
+    try:
+        ws = SimpleHAWebSocket(host, port, path)
+        greeting = ws.recv_json(args.timeout)
+        if greeting.get("type") != "auth_required":
+            raise WebSocketError(f"Expected auth_required, got: {greeting}")
+        ws.send_json({"type": "auth", "access_token": token})
+        auth_reply = ws.recv_json(args.timeout)
+        if auth_reply.get("type") != "auth_ok":
+            raise WebSocketError(f"Authentication failed: {auth_reply}")
+
+        failed = False
+        for idx, cmd in enumerate(commands, start=1):
+            payload = dict(cmd)
+            payload["id"] = idx
+            ws.send_json(payload)
+
+            while True:
+                msg = ws.recv_json(args.timeout)
+                if msg.get("id") == idx and msg.get("type") != "event":
+                    print(json.dumps(msg, separators=(",", ":")))
+                    if msg.get("success") is False:
+                        failed = True
+                    break
+
+            if failed and not args.keep_going:
+                return 1
+
+        return 1 if failed else 0
+    except (OSError, TimeoutError, WebSocketError, json.JSONDecodeError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    finally:
+        if ws is not None:
+            ws.close()
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

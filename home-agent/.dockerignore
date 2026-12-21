@@ -1,0 +1,5 @@
+tests/
+*.md
+!rootfs/**
+__pycache__/
+*.pyc

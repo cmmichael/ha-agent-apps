@@ -1,0 +1,2 @@
+#!/usr/bin/env bash
+exec /usr/local/bin/ha-git-guard check "$(git rev-parse --show-toplevel)"

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Launch hass-mcp with runtime Supervisor credentials so tokens are never persisted to disk.
+set -euo pipefail
+
+export HA_URL="${HA_URL:-http://supervisor/core}"
+if [[ -z "${HA_TOKEN:-}" && -n "${SUPERVISOR_TOKEN:-}" ]]; then
+    export HA_TOKEN="${SUPERVISOR_TOKEN}"
+fi
+
+exec /opt/ha-mcp-venv/bin/hass-mcp "$@"

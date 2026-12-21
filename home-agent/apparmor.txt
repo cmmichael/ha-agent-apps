@@ -1,0 +1,74 @@
+#include <tunables/global>
+
+profile home-agent flags=(attach_disconnected,mediate_deleted) {
+  #include <abstractions/base>
+
+  capability chown,
+  capability dac_override,
+  capability dac_read_search,
+  capability fowner,
+  capability net_bind_service,
+  capability setgid,
+  capability setuid,
+  capability sys_tty_config,
+
+  network,
+
+  # PTY / terminal devices
+  /dev/ptmx rw,
+  /dev/pts/* rw,
+  /dev/tty* rw,
+  /dev/null rw,
+  /dev/zero r,
+  /dev/urandom r,
+
+  # Read-only OS & runtime state
+  /etc/** r,
+  /lib/** r,
+  /usr/** r,
+  /proc/ r,
+  /proc/** r,
+  /sys/** r,
+
+  # Executable binaries & shared libraries
+  /bin/** ixmr,
+  /sbin/** ixmr,
+  /usr/bin/** ixmr,
+  /usr/sbin/** ixmr,
+  /usr/lib/** ixmr,
+  /usr/libexec/** ixmr,
+  /usr/local/** ixmr,
+  /opt/ha-mcp-venv/** ixmr,
+
+  # Allow runtime CLI / npm updates under /usr/local
+  /usr/local/bin/** rwlk,
+  /usr/local/lib/node_modules/** rwlk,
+
+  # Persistent App data & runtime sockets/pids
+  /data/ rw,
+  /data/** rwlk,
+  /data/state/npm-global/** ixmr,
+  /run/ rw,
+  /run/home-agent/ rw,
+  /run/home-agent/** rwlk,
+  /run/nginx.pid rw,
+  /var/lib/nginx/** rw,
+  /var/log/nginx/** rw,
+  /tmp/** rwlk,
+  /root/ rw,
+  /root/** rwlk,
+
+  # Home Assistant mapped volumes (non-exec by design)
+  /homeassistant/ r,
+  /homeassistant/** rwk,
+  /ssl/ r,
+  /ssl/** r,
+  /share/ r,
+  /share/** rwk,
+  /media/ r,
+  /media/** rwk,
+  /addon_configs/ r,
+  /addon_configs/** rwk,
+  /backup/ r,
+  /backup/** r,
+}

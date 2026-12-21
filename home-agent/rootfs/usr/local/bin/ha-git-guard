@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""AppArmor-safe Git pre-commit guard for Home Assistant configuration repositories.
+
+Usage:
+  ha-git-guard check [repo-path]      Scan staged files for secrets and YAML/JSON syntax errors
+  ha-git-guard install [repo-path]    Wire core.hooksPath to /usr/local/share/home-agent/git-hooks
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import pathlib
+import re
+import subprocess
+import sys
+
+SECRET_PATH_PATTERNS = (
+    re.compile(r"(^|/)secrets\.yaml$"),
+    re.compile(r"^\.cloud/"),
+    re.compile(
+        r"^\.storage/(auth|auth_provider\..*|auth_module\..*|core\.config_entries|"
+        r"application_credentials|cloud|mobile_app|onboarding)$"
+    ),
+    re.compile(r"(^|/)home-assistant_v2\.db"),
+    re.compile(r"(^|/)zigbee\.db"),
+    re.compile(r"\.(pem|key|p12|pfx|kdbx|token)$"),
+)
+
+PRIVATE_KEY_RE = re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+
+
+def _git(repo: pathlib.Path, *args: str) -> bytes:
+    res = subprocess.run(
+        ["git", "-C", str(repo), "-c", "core.quotePath=false", *args],
+        capture_output=True,
+        check=True,
+    )
+    return res.stdout
+
+
+def _validate_yaml(content: bytes) -> str | None:
+    try:
+        import yaml  # type: ignore
+    except ImportError:
+        return None
+
+    class HALoader(yaml.SafeLoader):
+        pass
+
+    def _ha_tag(loader: yaml.SafeLoader, tag_suffix: str, node: yaml.Node) -> object:
+        if isinstance(node, yaml.ScalarNode):
+            return loader.construct_scalar(node)
+        if isinstance(node, yaml.SequenceNode):
+            return loader.construct_sequence(node)
+        if isinstance(node, yaml.MappingNode):
+            return loader.construct_mapping(node)
+        return None
+
+    HALoader.add_multi_constructor("!", _ha_tag)
+    try:
+        yaml.load(content.decode("utf-8"), Loader=HALoader)
+        return None
+    except Exception as exc:
+        return str(exc)
+
+
+def check_staged(repo: pathlib.Path) -> list[str]:
+    errors: list[str] = []
+    raw_names = _git(repo, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR")
+    files = [name.decode("utf-8", errors="surrogateescape") for name in raw_names.split(b"\0") if name]
+
+    for rel in files:
+        if any(pat.search(rel) for pat in SECRET_PATH_PATTERNS):
+            errors.append(f"Secret or runtime database staged: {rel}")
+            continue
+
+        if rel.startswith(("custom_components/", "www/community/")):
+            continue
+
+        blob = _git(repo, "show", f":{rel}")
+        if PRIVATE_KEY_RE.search(blob):
+            errors.append(f"Private key material detected in staged file: {rel}")
+
+        lower = rel.lower()
+        if lower.endswith((".yaml", ".yml")):
+            err = _validate_yaml(blob)
+            if err:
+                errors.append(f"YAML syntax error in {rel}: {err}")
+        elif lower.endswith(".json") or rel.startswith(".storage/"):
+            try:
+                json.loads(blob.decode("utf-8"))
+            except Exception as exc:
+                errors.append(f"JSON syntax error in {rel}: {exc}")
+
+    return errors
+
+
+def install_hook(repo: pathlib.Path) -> None:
+    hooks_dir = pathlib.Path("/usr/local/share/home-agent/git-hooks")
+    subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath", str(hooks_dir)], check=True)
+    print(f"Configured git core.hooksPath -> {hooks_dir} in {repo}")
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Home Assistant Git pre-commit safety guard.")
+    parser.add_argument("action", choices=("check", "install"))
+    parser.add_argument("repo", nargs="?", default="/homeassistant")
+    args = parser.parse_args(argv)
+
+    repo = pathlib.Path(args.repo)
+    if args.action == "install":
+        install_hook(repo)
+        return 0
+
+    try:
+        errors = check_staged(repo)
+    except subprocess.CalledProcessError as exc:
+        print(f"ha-git-guard: git error: {exc.stderr.decode('utf-8', errors='replace').strip()}", file=sys.stderr)
+        return 2
+
+    if errors:
+        print("ha-git-guard blocked this commit:", file=sys.stderr)
+        for err in errors:
+            print(f"  - {err}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

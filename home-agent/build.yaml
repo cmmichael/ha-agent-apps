@@ -1,0 +1,8 @@
+build_from:
+  amd64: ghcr.io/home-assistant/amd64-base-debian:bookworm
+  aarch64: ghcr.io/home-assistant/aarch64-base-debian:bookworm
+labels:
+  org.opencontainers.image.title: "Home Agent for Home Assistant"
+  org.opencontainers.image.description: "Google Antigravity (agy) and Pi Coding Agent (pi + PI WEB) workbench for Home Assistant"
+  org.opencontainers.image.source: "https://github.com/cmmichael/ha-agent-apps"
+  org.opencontainers.image.licenses: "MIT"
