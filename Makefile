@@ -22,7 +22,7 @@ lint: manifest-check shell-check
 
 docker-build:
 	docker build \
-		--build-arg BUILD_FROM=ghcr.io/home-assistant/$(ARCH)-base-debian:bookworm \
+		--build-arg BUILD_FROM=ghcr.io/home-assistant/$(ARCH)-base-debian:trixie \
 		--build-arg BUILD_ARCH=$(ARCH) \
 		--build-arg BUILD_VERSION=dev \
 		-t $(IMAGE_TAG) \

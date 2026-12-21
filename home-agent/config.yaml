@@ -9,7 +9,6 @@ arch:
 host_uts: true
 timeout: 30
 ingress: true
-ingress_port: 8099
 ingress_stream: true
 panel_icon: mdi:robot-excited
 panel_title: Home Agent
