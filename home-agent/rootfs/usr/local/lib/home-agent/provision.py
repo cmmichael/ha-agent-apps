@@ -16,6 +16,12 @@ from config import VALID_AGY_PERMISSION_PRESETS, AppOptions, read_json_safe, wri
 
 LOG = logging.getLogger("home-agent.provision")
 
+DEFAULT_AGENTS_USER_CONTENT = (
+    "# User Home Assistant Instructions\n\n"
+    "Home Agent creates this file once and never overwrites it.\n"
+    "Add house-specific conventions, entity naming rules, and safety preferences below.\n"
+)
+
 
 @dataclass(frozen=True)
 class RuntimePaths:
@@ -55,6 +61,10 @@ class RuntimePaths:
     @property
     def gh_state(self) -> pathlib.Path:
         return self.state_dir / "gh"
+
+    @property
+    def git_state(self) -> pathlib.Path:
+        return self.state_dir / "git"
 
     @property
     def npm_global_dir(self) -> pathlib.Path:
@@ -99,6 +109,7 @@ def setup_persistent_links(paths: RuntimePaths) -> None:
     _ensure_symlink(paths.home_dir / ".pi-web", paths.pi_web_data)
     _ensure_symlink(paths.home_dir / ".config" / "pi-web", paths.pi_web_config_dir)
     _ensure_symlink(paths.home_dir / ".config" / "gh", paths.gh_state)
+    _ensure_symlink(paths.home_dir / ".config" / "git", paths.git_state)
 
 
 def sync_agent_instructions(options: AppOptions, paths: RuntimePaths) -> None:
@@ -113,12 +124,7 @@ def sync_agent_instructions(options: AppOptions, paths: RuntimePaths) -> None:
 
     user_file = ha_meta_dir / "AGENTS.user.md"
     if not user_file.exists():
-        user_file.write_text(
-            "# User Home Assistant Instructions\n\n"
-            "Home Agent creates this file once and never overwrites it.\n"
-            "Add house-specific conventions, entity naming rules, and safety preferences below.\n",
-            encoding="utf-8",
-        )
+        user_file.write_text(DEFAULT_AGENTS_USER_CONTENT, encoding="utf-8")
 
     user_body = user_file.read_text(encoding="utf-8").strip()
     combined = f"{template_body.rstrip()}\n\n---\n\n{user_body}\n"
@@ -178,6 +184,7 @@ def apply_agy_permission_preset(options: AppOptions, paths: RuntimePaths, preset
     if not isinstance(settings, dict):
         settings = {}
     settings.setdefault("$schema", "https://antigravity.google/schemas/v1/settings.json")
+    settings.setdefault("sharedServer", "attach")
     settings.pop("defaultMode", None)
 
     if preset == "turbo":
@@ -358,6 +365,7 @@ def write_runtime_env(options: AppOptions, paths: RuntimePaths) -> None:
         f"export HOME_AGENT_PERSIST_TMUX={shlex.quote('1' if options.terminal_persistence else '0')}",
         f"export PI_WEB_DATA_DIR={shlex.quote(str(paths.pi_web_data))}",
         f"export PI_WEB_CONFIG={shlex.quote(str(paths.pi_web_config_dir / 'config.json'))}",
+        f"export GIT_CONFIG_GLOBAL={shlex.quote(str(paths.git_state / 'config'))}",
         f"export npm_config_prefix={shlex.quote(str(paths.npm_global_dir))}",
         f"export HOME_AGENT_BROWSER_CDP_HOST={shlex.quote(options.browser_cdp_host)}",
         f"export HOME_AGENT_BROWSER_ALLOWED_HOSTS={shlex.quote(','.join(options.browser_allowed_hosts))}",

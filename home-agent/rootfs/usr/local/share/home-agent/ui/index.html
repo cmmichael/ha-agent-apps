@@ -1247,6 +1247,159 @@
       .user-chip .meta-muted { flex-basis: 100%; padding-left: 30px; margin-top: -3px; }
     }
 
+    .hero-disclosure {
+      margin: 14px auto 0;
+      max-width: 520px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--text-muted);
+      text-align: left;
+    }
+
+    .hero-disclosure strong {
+      color: var(--text);
+      font-weight: 600;
+    }
+
+    .hero-disclosure code {
+      font-size: 11px;
+      padding: 1px 5px;
+      border-radius: 4px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      color: var(--text);
+    }
+
+    .hero-disclosure.hidden {
+      display: none;
+    }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 90;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 18px;
+      background: rgba(2, 6, 23, 0.68);
+      backdrop-filter: blur(4px);
+    }
+
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal-card {
+      width: 100%;
+      max-width: 470px;
+      border-radius: 16px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+      padding: 22px 24px 20px;
+      color: var(--text);
+    }
+
+    .modal-title {
+      margin: 0 0 8px;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.01em;
+    }
+
+    .modal-lead {
+      margin: 0 0 14px;
+      font-size: 13px;
+      line-height: 1.5;
+      color: var(--text-muted);
+    }
+
+    .modal-list-block {
+      margin: 0 0 12px;
+      padding: 11px 13px;
+      border-radius: 10px;
+      background: var(--surface-alt);
+      border: 1px solid var(--border);
+      font-size: 12.5px;
+      line-height: 1.5;
+    }
+
+    .modal-list-block.warn {
+      border-color: rgba(239, 68, 68, 0.35);
+    }
+
+    .modal-list-heading {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      margin-bottom: 5px;
+      color: var(--text-muted);
+    }
+
+    .modal-list-block.warn .modal-list-heading {
+      color: #f87171;
+    }
+
+    [data-theme="light"] .modal-list-block.warn .modal-list-heading {
+      color: #dc2626;
+    }
+
+    .modal-list-block ul {
+      margin: 0;
+      padding-left: 18px;
+      color: var(--text);
+    }
+
+    .modal-list-block li {
+      margin: 2px 0;
+    }
+
+    .modal-list-block code {
+      font-size: 11.5px;
+      padding: 1px 4px;
+      border-radius: 4px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+    }
+
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+      margin-top: 18px;
+    }
+
+    .btn-danger-solid {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      height: 36px;
+      padding: 0 16px;
+      border-radius: 9px;
+      border: 1px solid rgba(239, 68, 68, 0.6);
+      background: #dc2626;
+      color: #ffffff;
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: background 0.15s ease, transform 0.1s ease;
+    }
+
+    .btn-danger-solid:hover:not(:disabled) {
+      background: #b91c1c;
+    }
+
+    .btn-danger-solid:disabled {
+      opacity: 0.6;
+      cursor: not-allowed;
+    }
+
     @media (prefers-reduced-motion: reduce) {
       .hero-mark-float,
       .hero-halo,
@@ -1332,7 +1485,7 @@
       </nav>
 
       <div class="actions">
-        <button class="icon-btn reset-btn" id="btn-reset-all" type="button" title="Reset onboarding &amp; sign-in state">
+        <button class="icon-btn reset-btn" id="btn-reset-all" type="button" title="Reset onboarding, conversations &amp; Home Agent app state">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
             <path d="M3 3v5h5"/>
@@ -1401,10 +1554,17 @@
                 <p class="hero-footnote" id="hero-footnote">
                   Runs <code>agy login --no-browser</code> in an embedded sticky session &amp; auto-hides once connected.
                 </p>
+
+                <div class="hero-disclosure" id="hero-audit-disclosure">
+                  First sign-in starts a one-time, read-only <strong>Welcome &amp; Home Assistant Audit</strong> thread
+                  from an aggregated snapshot (versions, counts, and component names — no entity IDs, secrets, or log lines).
+                  Disable anytime with <code>auto_seed_welcome: false</code> in Configuration.
+                </div>
               </div>
 
               <div class="reset-notice" id="agy-reset-notice">
-                Onboarding reset — signed out and cleared setup markers so you can walk through first-time setup again.
+                Reset complete — signed out and cleared saved conversations, auth, and Home Agent state while keeping
+                <code>/homeassistant</code> files, custom <code>AGENTS.user.md</code>, and <code>public-hygiene-denylist.txt</code>.
               </div>
 
               <div class="setup-drawer" id="agy-setup-drawer">
@@ -1556,6 +1716,37 @@
     </main>
   </div>
 
+  <!-- ── Reset All Confirmation Modal ───────────────────────── -->
+  <div class="modal-backdrop" id="reset-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="reset-modal-title">
+    <div class="modal-card">
+      <h2 class="modal-title" id="reset-modal-title">Reset all Home Agent state?</h2>
+      <p class="modal-lead">
+        This returns Home Agent to a clean first-run state and restarts PI WEB on a fresh data directory.
+      </p>
+      <div class="modal-list-block warn">
+        <div class="modal-list-heading">Will be cleared</div>
+        <ul>
+          <li>Google Antigravity sign-in and all saved conversations</li>
+          <li>Pi Coding Agent auth, sessions, and PI WEB workspace data</li>
+          <li>GitHub CLI (<code>gh</code>) login and persisted global Git config</li>
+          <li>Onboarding markers, runtime overrides, and cached browser tab state</li>
+        </ul>
+      </div>
+      <div class="modal-list-block">
+        <div class="modal-list-heading">Will be preserved</div>
+        <ul>
+          <li>All Home Assistant files under <code>/homeassistant</code></li>
+          <li>Custom house rules in <code>/homeassistant/.home-agent/AGENTS.user.md</code></li>
+          <li>Custom privacy terms in <code>/data/state/public-hygiene-denylist.txt</code></li>
+        </ul>
+      </div>
+      <div class="modal-actions">
+        <button class="btn-secondary" id="btn-reset-cancel" type="button">Cancel</button>
+        <button class="btn-danger-solid" id="btn-reset-confirm" type="button">Reset everything</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     (function () {
       const state = {
@@ -1566,8 +1757,7 @@
         fastPollTimer: null,
         logoutConfirmUntil: 0,
         logoutConfirmTimer: null,
-        resetConfirmUntil: 0,
-        resetConfirmTimer: null,
+        resetting: false,
       };
 
       const tabs = document.querySelectorAll(".tab");
@@ -1587,6 +1777,7 @@
       const setupDrawer = document.getElementById("agy-setup-drawer");
       const doneNotice = document.getElementById("agy-done-notice");
       const resetNotice = document.getElementById("agy-reset-notice");
+      const heroAuditDisclosure = document.getElementById("hero-audit-disclosure");
       const errorBanner = document.getElementById("agy-error-banner");
       const errorText = document.getElementById("agy-error-text");
 
@@ -1599,6 +1790,9 @@
       const btnLogoutLabel = document.getElementById("btn-agy-logout-label");
       const btnResetAll = document.getElementById("btn-reset-all");
       const btnResetAllLabel = document.getElementById("btn-reset-all-label");
+      const resetModal = document.getElementById("reset-confirm-modal");
+      const btnResetCancel = document.getElementById("btn-reset-cancel");
+      const btnResetConfirm = document.getElementById("btn-reset-confirm");
       const btnSwitchPi = document.getElementById("btn-switch-pi");
       const statsStrip = document.getElementById("agy-stats-strip");
       const piStatsStrip = document.getElementById("pi-stats-strip");
@@ -1711,14 +1905,15 @@
         btnLogoutLabel.textContent = "Sign out";
       }
 
-      function resetResetAllConfirm() {
-        state.resetConfirmUntil = 0;
-        if (state.resetConfirmTimer) {
-          clearTimeout(state.resetConfirmTimer);
-          state.resetConfirmTimer = null;
-        }
-        btnResetAll.classList.remove("confirming");
-        btnResetAllLabel.textContent = "Reset all";
+      function openResetModal() {
+        if (state.resetting) return;
+        resetModal.classList.add("open");
+        btnResetCancel.focus();
+      }
+
+      function closeResetModal() {
+        if (state.resetting) return;
+        resetModal.classList.remove("open");
       }
 
       async function launchOneClickSetup(forceLogin) {
@@ -1814,27 +2009,23 @@
         }
       }
 
-      async function handleResetAllClick() {
-        const now = Date.now();
-        if (now > state.resetConfirmUntil) {
-          state.resetConfirmUntil = now + 5000;
-          btnResetAll.classList.add("confirming");
-          btnResetAllLabel.textContent = "Confirm reset?";
-          state.resetConfirmTimer = setTimeout(resetResetAllConfirm, 5000);
-          return;
-        }
-
-        resetResetAllConfirm();
+      async function confirmResetAll() {
+        if (state.resetting) return;
+        state.resetting = true;
         showError("");
         btnResetAll.disabled = true;
+        btnResetCancel.disabled = true;
+        btnResetConfirm.disabled = true;
         btnResetAllLabel.textContent = "Resetting…";
+        btnResetConfirm.textContent = "Resetting…";
         try {
           const resp = await fetch("api/reset", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({}),
+            body: JSON.stringify({ full_purge: true }),
           });
           const data = await resp.json();
+          resetModal.classList.remove("open");
           hideSetupDrawer(false);
           doneNotice.classList.remove("show");
           if (data.status) {
@@ -1848,10 +2039,15 @@
           }
         } catch (err) {
           console.error("Reset onboarding failed", err);
-          showError("Could not reach Home Agent to reset onboarding.");
+          resetModal.classList.remove("open");
+          showError("Could not reach Home Agent to reset state.");
         } finally {
+          state.resetting = false;
           btnResetAll.disabled = false;
+          btnResetCancel.disabled = false;
+          btnResetConfirm.disabled = false;
           btnResetAllLabel.textContent = "Reset all";
+          btnResetConfirm.textContent = "Reset everything";
         }
       }
 
@@ -2032,7 +2228,12 @@
         const isRunning = signedIn && agy.remote_control_state === "running";
         let agyLevel = "";
         if (isRunning) agyLevel = "ok";
-        else if (agy.remote_control_state === "awaiting_login" || agy.remote_control_state === "restarting" || signedIn) agyLevel = "warn";
+        else if (
+          agy.remote_control_state === "awaiting_login" ||
+          agy.remote_control_state === "seeding_welcome" ||
+          agy.remote_control_state === "restarting" ||
+          signedIn
+        ) agyLevel = "warn";
         else if (agy.remote_control_state === "failed") agyLevel = "err";
         setDot("dot-agy", agyLevel);
         setDot("agy-card-dot", agyLevel);
@@ -2044,6 +2245,7 @@
 
         signedOutView.classList.toggle("view-hidden", signedIn);
         signedInView.classList.toggle("view-hidden", !signedIn);
+        heroAuditDisclosure.classList.toggle("hidden", agy.auto_seed_welcome === false);
 
         if (signedIn) {
           resetNotice.classList.remove("show");
@@ -2052,6 +2254,9 @@
           if (isRunning) {
             pill.className = "status-badge ok";
             pillText.textContent = "Connected & Live";
+          } else if (agy.remote_control_state === "seeding_welcome") {
+            pill.className = "status-badge warn";
+            pillText.textContent = "Preparing welcome audit…";
           } else if (agy.remote_control_state === "failed") {
             pill.className = "status-badge err";
             pillText.textContent = "Remote Control failed";
@@ -2073,7 +2278,9 @@
           const activeConvs = agy.stats?.conversations_active;
           document.getElementById("connected-emblem").classList.toggle(
             "busy",
-            (typeof activeTurns === "number" && activeTurns > 0) || (typeof activeConvs === "number" && activeConvs > 0)
+            agy.remote_control_state === "seeding_welcome" ||
+              (typeof activeTurns === "number" && activeTurns > 0) ||
+              (typeof activeConvs === "number" && activeConvs > 0)
           );
 
           btnOpenWeb.style.display = isRunning ? "inline-flex" : "none";
@@ -2162,7 +2369,17 @@
       btnResume.addEventListener("click", () => toggleRemoteControl(true));
       btnPause.addEventListener("click", () => toggleRemoteControl(false));
       btnLogout.addEventListener("click", handleSignOutClick);
-      btnResetAll.addEventListener("click", handleResetAllClick);
+      btnResetAll.addEventListener("click", openResetModal);
+      btnResetCancel.addEventListener("click", closeResetModal);
+      btnResetConfirm.addEventListener("click", confirmResetAll);
+      resetModal.addEventListener("click", (ev) => {
+        if (ev.target === resetModal) closeResetModal();
+      });
+      document.addEventListener("keydown", (ev) => {
+        if (ev.key === "Escape" && resetModal.classList.contains("open")) {
+          closeResetModal();
+        }
+      });
       document.getElementById("btn-hide-setup").addEventListener("click", () => hideSetupDrawer(false));
       btnSwitchPi.addEventListener("click", () => selectTab("pi"));
       document.getElementById("btn-refresh").addEventListener("click", refresh);

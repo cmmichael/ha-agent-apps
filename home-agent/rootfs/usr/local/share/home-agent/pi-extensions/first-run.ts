@@ -18,9 +18,9 @@ export default function firstRunInitExtension(pi: ExtensionAPI) {
     if (Array.isArray(guidelines)) {
       guidelines.push(
         `First-run onboarding has not been completed on this Home Agent instance (${MARKER_PATH} is absent). ` +
-          "Load and follow the `first-run` skill: run `ha-first-run diag --json`, summarize self and Home Assistant diagnostics, " +
-          "guide the user through remote setup (PI WEB, Antigravity Remote Control, Playwright Browser), offer concrete initial suggestions, " +
-          "and run `ha-first-run complete` once reviewed.",
+          "Answer the user's actual request first, then load and follow the `first-run` skill: run `ha-first-run diag --json`, " +
+          "share a concise self + Home Assistant diagnostic summary, skip setup walkthroughs for harnesses already active, " +
+          "offer concrete next steps, and run `ha-first-run complete` once reviewed or skipped.",
       );
     }
     return undefined;

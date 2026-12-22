@@ -1,6 +1,6 @@
 name: Home Agent
 description: Dual-harness AI workbench for Home Assistant powered by Google Antigravity (agy) and Pi Coding Agent (pi + PI WEB) with remote multi-session UIs
-version: "0.1.4"
+version: "0.1.5"
 slug: home-agent
 url: https://github.com/cmmichael/ha-agent-apps
 arch:
@@ -37,6 +37,7 @@ options:
   agy_default_mode: default
   agy_permission_preset: request-review
   agy_default_model: ""
+  auto_seed_welcome: true
   gemini_api_key: ""
   enable_ha_mcp: true
   browser_cdp_host: ""
@@ -61,6 +62,7 @@ schema:
   agy_default_mode: list(default|accept-edits|auto|plan)
   agy_permission_preset: list(request-review|auto|turbo)
   agy_default_model: str?
+  auto_seed_welcome: bool
   gemini_api_key: password?
   enable_ha_mcp: bool
   browser_cdp_host: str?

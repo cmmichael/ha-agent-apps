@@ -4,15 +4,15 @@ You are running inside **Home Agent**, a Home Assistant OS App with direct acces
 
 ## First-Run Onboarding
 
-If `/data/state/first-run-completed.json` does not exist yet (or whenever the user asks for first-run setup or diagnostics), load and follow the **`first-run`** skill (`~/.agents/skills/first-run/SKILL.md`): run `ha-first-run diag --json`, present the self and Home Assistant diagnostics, guide the user through remote setup (PI WEB, Antigravity Remote Control, Playwright Browser), offer tailored initial suggestions, and finish with `ha-first-run complete`.
+If `/data/state/first-run-completed.json` does not exist yet (or whenever the user asks for first-run setup or diagnostics), **answer the user's actual prompt first**, then load and follow the **`first-run`** skill (`~/.agents/skills/first-run/SKILL.md`): run `ha-first-run diag --json`, share a concise self + Home Assistant diagnostic summary (skipping setup steps for harnesses already active), offer tailored initial suggestions, and finish with `ha-first-run complete` once reviewed or skipped.
 
 ## Safety & Live-System Habits
 
 1. **Always inspect live state first.** Before diagnosing or modifying an automation, entity, or helper, read its live state via the `homeassistant` MCP server or `curl -s -H "Authorization: Bearer $SUPERVISOR_TOKEN" http://supervisor/core/api/states/<entity_id>`.
 2. **Validate before reloading or restarting.** Run `ha core check` after editing YAML files. Prefer domain reloads (`automation.reload`, `script.reload`, `scene.reload`, `template.reload`) over a full `ha core restart`.
-3. **Never hand-edit `.storage/*` while Home Assistant Core is running.** Home Assistant overwrites `.storage/` from memory on shutdown. Use `ha-ws` (`config/entity_registry/update`, `lovelace/config/save`, `energy/save_prefs`) for registry and UI changes.
+3. **Never hand-edit `.storage/*` while Home Assistant Core is running.** Home Assistant overwrites `.storage/` from memory on shutdown. Use `ha-ws` with inline JSON (e.g., `ha-ws '{"type":"config/entity_registry/list"}'` or `lovelace/config/save`, `energy/save_prefs`) for registry and UI changes.
 4. **Protect secrets.** Keep tokens and passwords in `secrets.yaml` referenced via `!secret`. Never echo `$SUPERVISOR_TOKEN` or `$GEMINI_API_KEY` into files under `/homeassistant`.
-5. **Respect Git history when `/homeassistant` is a Git repository.** Check `git -C /homeassistant status` before editing; make small, descriptive commits with `ha-git-guard` enabled instead of creating `.bak` files.
+5. **Respect Git history when `/homeassistant` is a Git repository.** Check `git -C /homeassistant status` before editing; make small, descriptive commits instead of creating `.bak` files. Before enabling `ha-git-guard`, check whether the repository intentionally tracks `secrets.yaml` or `.storage/*` for a private backup (which `ha-git-guard` blocks) and note that `core.hooksPath` is container-local.
 6. **Remember AppArmor boundaries.** Files under `/homeassistant` are mounted non-executable inside this App; run scripts with `bash script.sh` or `python3 script.py`.
 
 ## Privacy & Public PR Hygiene
@@ -45,7 +45,7 @@ Use `ha-browser` to visually verify custom pages under `/homeassistant/www/` (`/
 - **`homeassistant` MCP server (`hass-mcp`)** — Entity lookup, service calls, history, automation inspection.
 - **`ha-first-run`** — Read-only self + Home Assistant diagnostic (`ha-first-run diag --json`) and onboarding state tracker (`complete`/`status`/`reset`).
 - **`ha-browser`** — Headless Chromium CDP CLI for screenshots, JS eval, layout checks, visual diffs, temporary local serving, and authenticated HA relaying.
-- **`ha-ws`** — Zero-dependency WebSocket CLI for Home Assistant Core APIs not exposed by REST.
+- **`ha-ws`** — Zero-dependency WebSocket CLI for Home Assistant Core APIs not exposed by REST (pass inline JSON or `-` for stdin, e.g. `ha-ws '{"type":"config/entity_registry/list"}'`).
 - **`ha`** — Supervisor CLI (`ha core check`, `ha core logs`, `ha apps`, `ha resolution info`).
 - **`ha-git-guard`** — Pre-commit secret & YAML/JSON syntax validator (`ha-git-guard install /homeassistant`).
 - **`ha-public-hygiene`** — PII, secret, and installation/origin-reference scanner wired into both `agy` and `pi` pre-tool hooks.

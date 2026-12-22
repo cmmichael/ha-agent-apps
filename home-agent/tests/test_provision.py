@@ -54,6 +54,8 @@ class TestProvision(unittest.TestCase):
             self.assertTrue((paths.home_dir / ".agents").is_symlink())
             self.assertTrue((paths.home_dir / ".pi-web").is_symlink())
             self.assertTrue((paths.home_dir / ".config/pi-web").is_symlink())
+            self.assertTrue((paths.home_dir / ".config/gh").is_symlink())
+            self.assertTrue((paths.home_dir / ".config/git").is_symlink())
 
             sync_bundled_skills(paths)
             self.assertTrue((paths.gemini_state / "config/skills/first-run/SKILL.md").is_file())
@@ -70,6 +72,7 @@ class TestProvision(unittest.TestCase):
             self.assertEqual(agy_cfg["userSettings"]["cliRemoteControlHostname"], "my-ha-box")
             agy_settings = read_json_safe(paths.gemini_state / "antigravity-cli/settings.json")
             self.assertEqual(agy_settings["$schema"], "https://antigravity.google/schemas/v1/settings.json")
+            self.assertEqual(agy_settings["sharedServer"], "attach")
             self.assertEqual(agy_settings["agentMode"], "")
             self.assertNotIn("defaultMode", agy_settings)
             self.assertEqual(agy_settings["model"], "Gemini 4 Neon")
@@ -104,6 +107,8 @@ class TestProvision(unittest.TestCase):
             self.assertIn(str(workdir), pi_web_cfg["pathAccess"]["allowedPaths"])
 
             write_runtime_env(opts, paths)
+            shell_env = (paths.run_dir / "shell.env").read_text(encoding="utf-8")
+            self.assertIn(f"GIT_CONFIG_GLOBAL={paths.git_state / 'config'}", shell_env)
             secrets_file = paths.run_dir / "secrets.env"
             self.assertEqual(secrets_file.stat().st_mode & 0o777, 0o600)
             self.assertIn("GEMINI_API_KEY", secrets_file.read_text(encoding="utf-8"))

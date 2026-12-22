@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.5] - 2026-12-22
+
+### Added
+- **One-time read-only Welcome & Home Assistant Audit conversation seeding (`auto_seed_welcome: true`):** On fresh Antigravity sign-in with zero saved conversations, Home Agent runs `ha-first-run seed-agy` sequentially before starting `agy --remote-control server run` so an initial Home Assistant diagnostic audit is ready immediately in Antigravity Web/Mobile. Enforces zero tool calls on the seeded turn (`--mode plan --disable-slash-commands --settings` with `toolPermission: "strict"` and explicit `permissions.deny` rules regardless of host preset), validates multi-line JSON envelopes and `SUCCESS` status, caps persistent failed attempts so Remote Control is never stalled across restarts, and discloses the first-sign-in snapshot next to **Sign in to Antigravity**.
+- **Safe full state reset (`POST /api/reset` & `ha-first-run reset --all`):** Added `full_purge: true` mode (explicitly sent by the topbar **Reset all** confirmation modal and `ha-first-run reset --all`; bare `POST /api/reset` defaults safely to `full_purge: false`). Pauses supervisor ticks and cancels/joins any in-flight welcome seed, stops PI WEB daemons before clearing `PI_WEB_DATA_DIR` and restarts them cleanly afterward, purges saved conversations, auth, `gh`/Git state, and re-provisions defaults while strictly preserving `/homeassistant` files, any edited `AGENTS.user.md`, and `/data/state/public-hygiene-denylist.txt`.
+- **Persistent global Git config & richer onboarding diagnostics:** Persisted `~/.config/git` (`GIT_CONFIG_GLOBAL=/data/state/git/config`) under `/data/state/git`, set `sharedServer: "attach"` in Antigravity `settings.json`, added aggregate `/backups` summary (counts/dates only) to contextualize `no_current_backup`, detected tracked sensitive files in `/homeassistant` before recommending `ha-git-guard`, and resolved live/persisted Remote Control and permission preset state in `ha-first-run diag`.
+
+### Changed
+- Made first-run onboarding hooks (`ha-first-run --agy-session-start`, `pi-extensions/first-run.ts`, `skills/first-run/SKILL.md`, and `AGENTS.template.md`) answer the user's actual request first, skip setup steps for active harnesses, demote unconfigured Pi/PI WEB to low priority when Antigravity is already live, and document inline JSON `ha-ws` syntax.
+- `ha-first-run reset --all` now uses a 90s timeout and exits non-zero on server or network failure instead of silently falling back to a marker-only reset.
+
 ## [0.1.4] - 2026-12-22
 
 ### Added

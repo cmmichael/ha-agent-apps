@@ -291,39 +291,312 @@ class TestSupervisor(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
-    def test_reset_onboarding_clears_state_markers_and_resets_preset(self) -> None:
+    def test_reset_onboarding_default_is_safe_and_full_purge_preserves_short_user_notes_and_denylist(self) -> None:
         import subprocess
         from unittest import mock
+        from provision import sync_agent_instructions
 
         with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            workdir = base / "homeassistant"
+            workdir.mkdir()
             paths = RuntimePaths(
-                home_dir=pathlib.Path(tmp) / "root",
-                data_dir=pathlib.Path(tmp) / "data",
-                run_dir=pathlib.Path(tmp) / "run",
+                home_dir=base / "root",
+                data_dir=base / "data",
+                run_dir=base / "run",
+                share_dir=ROOTFS / "usr/local/share/home-agent",
             )
             paths.state_dir.mkdir(parents=True, exist_ok=True)
             marker = paths.state_dir / "first-run-completed.json"
             marker.write_text('{"completed": true}\n', encoding="utf-8")
+            welcome_marker = paths.state_dir / "agy-welcome-seeded.json"
+            welcome_marker.write_text(
+                '{"status": "seeded", "conversation_id": "11111111-2222-3333-4444-555555555555"}\n',
+                encoding="utf-8",
+            )
+            (paths.state_dir / "browser-tabs.json").write_text('{"tabs": []}\n', encoding="utf-8")
+            denylist = paths.state_dir / "public-hygiene-denylist.txt"
+            denylist.write_text("customterm\n", encoding="utf-8")
+            (paths.pi_state / "agent" / "sessions").mkdir(parents=True, exist_ok=True)
+            (paths.pi_state / "agent" / "auth.json").write_text('{"provider": "demo"}\n', encoding="utf-8")
+            (paths.pi_state / "agent" / "sessions" / "s1.jsonl").write_text("{}\n", encoding="utf-8")
+            paths.pi_web_data.mkdir(parents=True, exist_ok=True)
+            (paths.pi_web_data / "state.json").write_text("{}\n", encoding="utf-8")
+            paths.gh_state.mkdir(parents=True, exist_ok=True)
+            (paths.gh_state / "hosts.yml").write_text("github.com:\n", encoding="utf-8")
+            paths.git_state.mkdir(parents=True, exist_ok=True)
+            (paths.git_state / "config").write_text("[user]\n\tname = demo\n", encoding="utf-8")
 
-            sup = HomeAgentSupervisor(AppOptions(agy_permission_preset="request-review"), paths, pathlib.Path(tmp) / "nginx.conf")
+            opts = AppOptions(working_directory=str(workdir), agy_permission_preset="request-review")
+            # Generate AGENTS.user.md via sync_agent_instructions and append just ONE rule (5 lines total — Opus #1)
+            sync_agent_instructions(opts, paths)
+            user_notes = workdir / ".home-agent" / "AGENTS.user.md"
+            user_notes.write_text(
+                user_notes.read_text(encoding="utf-8") + "- Never turn off nursery nightlight.\n",
+                encoding="utf-8",
+            )
+
+            sup = HomeAgentSupervisor(opts, paths, base / "nginx.conf")
             sup.set_agy_permission_preset("turbo")
             self.assertEqual(sup.agy_permission_preset, "turbo")
             self.assertTrue((paths.state_dir / "agy-permission-preset.json").exists())
 
-            ok_proc = subprocess.CompletedProcess(args=["agy", "logout"], returncode=0, stdout="", stderr="")
+            seen_cmds: list[list[str]] = []
+
+            def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
+                seen_cmds.append(list(cmd))
+                return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
             signed_out_auth = {"signed_in": False, "account": "", "auth_method": ""}
-            with mock.patch("supervisor.subprocess.run", return_value=ok_proc), mock.patch(
+
+            # 1. Default reset (full_purge=False) clears onboarding markers & preset, but keeps Pi/gh/git state
+            with mock.patch("supervisor.subprocess.run", side_effect=fake_run), mock.patch(
                 "supervisor.probe_agy_auth", return_value=signed_out_auth
             ):
-                res = sup.reset_onboarding()
+                res_safe = sup.reset_onboarding()
+
+            self.assertTrue(res_safe["ok"])
+            self.assertFalse(res_safe["full_purge"])
+            self.assertFalse(marker.exists())
+            self.assertFalse(welcome_marker.exists())
+            self.assertIn(
+                ["agy", "conversations", "clean", "-y", "11111111-2222-3333-4444-555555555555"],
+                seen_cmds,
+            )
+            self.assertNotIn(["agy", "conversations", "clean", "-y"], seen_cmds)
+            self.assertTrue((paths.pi_state / "agent" / "auth.json").exists())
+            self.assertTrue((paths.gh_state / "hosts.yml").exists())
+            self.assertTrue(denylist.exists())
+
+            # 2. Explicit full_purge=True purges app state, but STILL preserves 1-line custom AGENTS.user.md & denylist
+            seen_cmds.clear()
+            with mock.patch("supervisor.subprocess.run", side_effect=fake_run), mock.patch(
+                "supervisor.probe_agy_auth", return_value=signed_out_auth
+            ):
+                res_full = sup.reset_onboarding(full_purge=True)
+
+            self.assertTrue(res_full["ok"])
+            self.assertTrue(res_full["full_purge"])
+            self.assertIn(["agy", "conversations", "clean", "-y"], seen_cmds)
+            self.assertFalse((paths.state_dir / "browser-tabs.json").exists())
+            self.assertFalse((paths.pi_state / "agent" / "auth.json").exists())
+            self.assertEqual(list((paths.pi_state / "agent" / "sessions").iterdir()), [])
+            self.assertEqual(list(paths.pi_web_data.iterdir()), [])
+            self.assertEqual(list(paths.gh_state.iterdir()), [])
+            self.assertEqual(list(paths.git_state.iterdir()), [])
+            self.assertTrue(denylist.exists(), "public-hygiene-denylist.txt must be preserved by default")
+            self.assertIn("Never turn off nursery nightlight", user_notes.read_text(encoding="utf-8"))
+            self.assertEqual(res_full["status"]["harnesses"]["antigravity"]["permission_preset"], "request-review")
+            self.assertFalse(res_full["status"]["harnesses"]["antigravity"]["remote_control_enabled"])
+
+    def test_full_purge_stops_and_restarts_pi_web_around_data_dir_clear_and_pauses_ticks(self) -> None:
+        import subprocess
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            workdir = base / "homeassistant"
+            workdir.mkdir()
+            paths = RuntimePaths(
+                home_dir=base / "root",
+                data_dir=base / "data",
+                run_dir=base / "run",
+                share_dir=ROOTFS / "usr/local/share/home-agent",
+            )
+            paths.pi_web_data.mkdir(parents=True, exist_ok=True)
+            sock_placeholder = paths.pi_web_data / "sessiond.sock"
+            sock_placeholder.write_text("sock", encoding="utf-8")
+
+            sup = HomeAgentSupervisor(AppOptions(working_directory=str(workdir), enable_agy_hub=True), paths, base / "nginx.conf")
+            events: list[str] = []
+
+            def make_fake_svc(name: str) -> mock.MagicMock:
+                svc = mock.MagicMock()
+                svc.name = name
+                svc.running = False
+                svc.state.return_value = "running"
+                svc.stop.side_effect = lambda **_kw: events.append(f"stop:{name}")
+                svc.start.side_effect = lambda: events.append(f"start:{name}")
+                svc.tick.side_effect = lambda _now: events.append(f"tick:{name}")
+                return svc
+
+            sessiond = make_fake_svc("pi-web-sessiond")
+            server = make_fake_svc("pi-web-server")
+            hub = make_fake_svc("agy-hub")
+            sup.services = [sessiond, server]
+            sup.agy_hub_proc = hub
+
+            orig_clear = sup._clear_dir_contents
+
+            def tracked_clear(directory: pathlib.Path, removed: list[str]) -> None:
+                if directory == paths.pi_web_data:
+                    events.append("clear:pi_web_data")
+                    # While resetting, _tick_once must not tick services or agy-hub!
+                    sup._tick_once(100.0)
+                orig_clear(directory, removed)
+
+            signed_out_auth = {"signed_in": False, "account": "", "auth_method": ""}
+            ok_proc = subprocess.CompletedProcess(args=["agy"], returncode=0, stdout="", stderr="")
+            with mock.patch.object(sup, "_clear_dir_contents", side_effect=tracked_clear), mock.patch(
+                "supervisor.subprocess.run", return_value=ok_proc
+            ), mock.patch("supervisor.probe_agy_auth", return_value=signed_out_auth):
+                res = sup.reset_onboarding(full_purge=True)
 
             self.assertTrue(res["ok"])
-            self.assertTrue(res["reset"])
-            self.assertFalse(marker.exists())
-            self.assertFalse((paths.state_dir / "agy-permission-preset.json").exists())
-            self.assertFalse((paths.state_dir / "agy-remote-control.json").exists())
-            self.assertEqual(res["status"]["harnesses"]["antigravity"]["permission_preset"], "request-review")
-            self.assertFalse(res["status"]["harnesses"]["antigravity"]["remote_control_enabled"])
+            self.assertFalse(sock_placeholder.exists())
+            self.assertFalse(sup._resetting)
+            # Verify ordering: stop server -> stop sessiond -> clear pi_web_data -> start sessiond -> start server
+            self.assertLess(events.index("stop:pi-web-server"), events.index("clear:pi_web_data"))
+            self.assertLess(events.index("stop:pi-web-sessiond"), events.index("clear:pi_web_data"))
+            self.assertLess(events.index("clear:pi_web_data"), events.index("start:pi-web-sessiond"))
+            self.assertLess(events.index("start:pi-web-sessiond"), events.index("start:pi-web-server"))
+            # Verify ticks were paused during reset
+            self.assertNotIn("tick:pi-web-sessiond", events)
+            self.assertNotIn("tick:pi-web-server", events)
+            self.assertNotIn("tick:agy-hub", events)
+
+    def test_sequential_welcome_seed_runs_before_rc_respects_opt_out_and_failed_cap(self) -> None:
+        import json
+        import threading
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            paths = RuntimePaths(
+                home_dir=base / "root",
+                data_dir=base / "data",
+                run_dir=base / "run",
+            )
+            paths.state_dir.mkdir(parents=True, exist_ok=True)
+
+            # Opt-out skips seeding completely
+            sup_off = HomeAgentSupervisor(
+                AppOptions(working_directory=str(base), auto_seed_welcome=False),
+                paths,
+                base / "nginx.conf",
+            )
+            self.assertFalse(sup_off._maybe_start_welcome_seed())
+            self.assertFalse(sup_off.status_snapshot()["harnesses"]["antigravity"]["auto_seed_welcome"])
+
+            # Marker with 2 failed attempts skips seeding so RC isn't stalled across restarts (Opus #6)
+            marker = paths.state_dir / "agy-welcome-seeded.json"
+            marker.write_text(json.dumps({"status": "failed", "attempts": 2}), encoding="utf-8")
+            sup_capped = HomeAgentSupervisor(
+                AppOptions(working_directory=str(base), auto_seed_welcome=True),
+                paths,
+                base / "nginx.conf",
+            )
+            self.assertFalse(sup_capped._maybe_start_welcome_seed())
+
+            # Remove failed marker: enabled starts welcome seed sequentially before agy-remote-control
+            marker.unlink()
+            sup = HomeAgentSupervisor(
+                AppOptions(working_directory=str(base), auto_seed_welcome=True),
+                paths,
+                base / "nginx.conf",
+            )
+            sup.agy_remote_enabled = True
+            sup.agy_signed_in = True
+
+            started = threading.Event()
+            release = threading.Event()
+            rc_ticked = threading.Event()
+
+            def fake_seed(_gen: int) -> None:
+                started.set()
+                release.wait(timeout=5.0)
+
+            dummy_proc = mock.MagicMock()
+            dummy_proc.running = False
+            dummy_proc.tick.side_effect = lambda _now: rc_ticked.set()
+
+            with mock.patch.object(sup, "_run_welcome_seed_command", side_effect=fake_seed), mock.patch.object(
+                sup, "_ensure_agy_rc_proc", return_value=dummy_proc
+            ):
+                self.assertTrue(sup._maybe_start_welcome_seed())
+                self.assertTrue(started.wait(timeout=3.0))
+                self.assertEqual(
+                    sup.status_snapshot()["harnesses"]["antigravity"]["remote_control_state"],
+                    "seeding_welcome",
+                )
+                self.assertFalse(rc_ticked.is_set())
+                release.set()
+                self.assertTrue(rc_ticked.wait(timeout=3.0))
+                self.assertFalse(sup._agy_welcome_seeding)
+
+    def test_reset_cancels_inflight_welcome_seed_and_prevents_stale_marker_or_rc(self) -> None:
+        import subprocess
+        import threading
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            paths = RuntimePaths(
+                home_dir=base / "root",
+                data_dir=base / "data",
+                run_dir=base / "run",
+                share_dir=ROOTFS / "usr/local/share/home-agent",
+            )
+            paths.state_dir.mkdir(parents=True, exist_ok=True)
+            sup = HomeAgentSupervisor(
+                AppOptions(working_directory=str(base), auto_seed_welcome=True),
+                paths,
+                base / "nginx.conf",
+            )
+            sup.agy_remote_enabled = True
+            sup.agy_signed_in = True
+
+            started = threading.Event()
+            terminated = threading.Event()
+            rc_ticked = threading.Event()
+
+            class HangingProc:
+                pid = 999997
+
+                def __init__(self) -> None:
+                    self.returncode: int | None = None
+
+                def communicate(self, timeout: float | None = None) -> tuple[str, str]:
+                    started.set()
+                    terminated.wait(timeout=5.0)
+                    self.returncode = -15
+                    return "", "terminated"
+
+                def poll(self) -> int | None:
+                    return self.returncode
+
+                def terminate(self) -> None:
+                    terminated.set()
+
+                def wait(self, timeout: float | None = None) -> int:
+                    terminated.wait(timeout=timeout)
+                    return -15
+
+            def fake_killpg(_pid: int, _sig: int) -> None:
+                terminated.set()
+
+            dummy_rc = mock.MagicMock()
+            dummy_rc.running = False
+            dummy_rc.tick.side_effect = lambda _now: rc_ticked.set()
+
+            signed_out_auth = {"signed_in": False, "account": "", "auth_method": ""}
+            ok_proc = subprocess.CompletedProcess(args=["agy"], returncode=0, stdout="", stderr="")
+
+            with mock.patch("supervisor.subprocess.Popen", return_value=HangingProc()), mock.patch(
+                "supervisor.os.killpg", side_effect=fake_killpg
+            ), mock.patch("supervisor.subprocess.run", return_value=ok_proc), mock.patch(
+                "supervisor.probe_agy_auth", return_value=signed_out_auth
+            ), mock.patch.object(sup, "_ensure_agy_rc_proc", return_value=dummy_rc):
+                self.assertTrue(sup._maybe_start_welcome_seed())
+                self.assertTrue(started.wait(timeout=3.0))
+
+                # Calling reset while seed is in-flight must kill it, join worker, and prevent stale marker/RC start
+                res = sup.reset_onboarding(full_purge=False)
+                self.assertTrue(res["ok"])
+                self.assertTrue(terminated.is_set())
+                self.assertFalse(sup._agy_welcome_seeding)
+                self.assertFalse(sup._agy_welcome_marker.exists())
+                self.assertFalse(rc_ticked.is_set())
 
 
 if __name__ == "__main__":

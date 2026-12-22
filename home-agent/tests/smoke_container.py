@@ -284,8 +284,9 @@ def main(argv: list[str]) -> int:
         ).stdout
         assert json.loads(reset_preset_raw)["permission_preset"] == "request-review", reset_preset_raw
 
-        # Verify PI WEB stats structure and POST /api/reset onboarding reset under AppArmor
+        # Verify PI WEB stats structure, auto_seed_welcome, and POST /api/reset (default + full_purge) under AppArmor
         assert "stats" in status["harnesses"]["pi_web"], status["harnesses"]["pi_web"]
+        assert agy_status.get("auto_seed_welcome") is True, agy_status
         exec_in_container(name, ["ha-first-run", "complete", "--notes", "pre-reset"])
         reset_raw = exec_in_container(
             name,
@@ -298,8 +299,20 @@ def main(argv: list[str]) -> int:
         ).stdout
         reset_resp = json.loads(reset_raw)
         assert reset_resp["reset"] is True and reset_resp["ok"] is True, reset_resp
+        assert reset_resp["full_purge"] is False, reset_resp
         fr_after_reset = json.loads(exec_in_container(name, ["ha-first-run", "status", "--json"]).stdout)
         assert fr_after_reset["completed"] is False, fr_after_reset
+
+        # Full purge via ha-first-run reset --all must keep PI WEB healthy and responsive afterward
+        exec_in_container(name, ["ha-first-run", "complete", "--notes", "pre-full-purge"])
+        full_reset_out = exec_in_container(name, ["ha-first-run", "reset", "--all"]).stdout
+        full_reset_resp = json.loads(full_reset_out)
+        assert full_reset_resp["ok"] is True and full_reset_resp["full_purge"] is True, full_reset_resp
+        pi_after_purge = wait_for_200(name, "/pi/", time.monotonic() + 20.0)
+        assert "<html" in pi_after_purge.lower(), "PI WEB failed to recover after full_purge reset"
+        post_purge_status = json.loads(wait_for_200(name, "/api/status", time.monotonic() + 10.0))
+        assert post_purge_status["harnesses"]["pi_web"]["sessiond"] == "running", post_purge_status
+        assert post_purge_status["harnesses"]["pi_web"]["server"] == "running", post_purge_status
 
         print("[OK] Hardened Docker smoke test passed:")
         if args.apparmor:
