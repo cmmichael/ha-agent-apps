@@ -95,8 +95,18 @@ def main(argv: list[str]) -> int:
         root_body = wait_for_200(name, "/", deadline)
         assert "Home Agent" in root_body, "Switcher UI did not load at /"
         assert "assets/home-agent-logo.png" in root_body, "Home Agent logo reference missing in UI HTML"
-        logo_code, _ = container_curl(name, "/assets/home-agent-logo.png")
-        assert logo_code == 200, f"Home Agent UI logo /assets/home-agent-logo.png returned HTTP {logo_code}"
+        logo_meta = exec_in_container(
+            name,
+            [
+                "curl", "-sS", "-o", "/dev/null",
+                "-w", "%{http_code} %{content_type} %{size_download}",
+                "http://127.0.0.1:8099/assets/home-agent-logo.png",
+            ],
+        ).stdout.strip()
+        logo_parts = logo_meta.split()
+        assert logo_parts[0] == "200" and "image/png" in logo_parts[1] and int(logo_parts[2]) > 1000, (
+            f"Unexpected logo response: {logo_meta!r}"
+        )
 
         term_body = wait_for_200(name, "/terminal/", deadline)
         assert "<html" in term_body.lower(), "Terminal did not return HTML at /terminal/"
