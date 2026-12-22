@@ -16,8 +16,8 @@ import time
 from typing import Any, Callable
 
 from browser_discovery import probe_browser_status
-from config import AppOptions, read_json_safe, write_json_atomic
-from provision import RuntimePaths
+from config import VALID_AGY_PERMISSION_PRESETS, AppOptions, read_json_safe, write_json_atomic
+from provision import RuntimePaths, apply_agy_permission_preset, resolve_agy_permission_preset
 
 LOG = logging.getLogger("home-agent.supervisor")
 HUB_TOKEN_RE = re.compile(r"http://(?:localhost|127\.0\.0\.1):(\d+)/#t=([A-Za-z0-9_-]+)")
@@ -415,7 +415,9 @@ class HomeAgentSupervisor:
         self.agy_hub_ready = False
         self._agy_hub_token = ""
         self._agy_rc_state_file = paths.state_dir / "agy-remote-control.json"
+        self._agy_preset_state_file = paths.state_dir / "agy-permission-preset.json"
         self.agy_remote_enabled = self._load_agy_remote_enabled()
+        self.agy_permission_preset = resolve_agy_permission_preset(options, paths)
         self.browser_status: dict[str, Any] = {
             "state": "unknown",
             "slug": None,
@@ -441,15 +443,65 @@ class HomeAgentSupervisor:
             return bool(saved["enabled"])
         return False
 
+    def _agy_rc_cmd(self) -> list[str]:
+        if self.agy_permission_preset == "turbo":
+            return ["agy", "--dangerously-skip-permissions", "--remote-control", "server", "run"]
+        return ["agy", "--remote-control", "server", "run"]
+
     def _ensure_agy_rc_proc(self) -> ManagedProcess:
-        if self.agy_rc_proc is None:
+        desired_cmd = self._agy_rc_cmd()
+        if self.agy_rc_proc is None or self.agy_rc_proc.cmd != desired_cmd:
             self.agy_rc_proc = ManagedProcess(
                 "agy-remote-control",
-                ["agy", "--remote-control", "server", "run"],
+                desired_cmd,
                 cwd=self.options.working_directory,
                 env=self.base_env,
             )
         return self.agy_rc_proc
+
+    def set_agy_permission_preset(self, preset: str) -> dict[str, Any]:
+        """Update the host-default Antigravity permission preset at runtime and restart Remote Control if live."""
+        clean = str(preset or "").strip().lower()
+        if clean not in VALID_AGY_PERMISSION_PRESETS:
+            raise ValueError(f"Unsupported permission preset: {preset!r}")
+
+        apply_agy_permission_preset(self.options, self.paths, clean)
+        try:
+            write_json_atomic(
+                self._agy_preset_state_file,
+                {"preset": clean, "base_option": self.options.agy_permission_preset},
+                mode=0o600,
+            )
+        except OSError as exc:
+            LOG.warning("Could not persist agy-permission-preset state: %s", exc)
+
+        old_proc: ManagedProcess | None = None
+        restart_needed = False
+        with self.lock:
+            changed = self.agy_permission_preset != clean
+            self.agy_permission_preset = clean
+            if changed and self.agy_rc_proc is not None:
+                old_proc = self.agy_rc_proc
+                self.agy_rc_proc = None
+                restart_needed = self.agy_remote_enabled and self.agy_signed_in
+
+        if old_proc is not None:
+            old_proc.stop(grace_s=4.0)
+
+        if restart_needed:
+            now = time.monotonic()
+            with self.lock:
+                proc = self._ensure_agy_rc_proc()
+                proc.tripped = False
+                proc.fast_fails = 0
+                proc.next_start_at = 0.0
+                proc.tick(now)
+
+        return {
+            "ok": True,
+            "permission_preset": clean,
+            "status": self.status_snapshot(),
+        }
 
     def _empty_agy_stats(self) -> dict[str, Any]:
         return {
@@ -788,6 +840,7 @@ class HomeAgentSupervisor:
                         "signed_in": self.agy_signed_in,
                         "account": self.agy_account,
                         "auth_method": self.agy_auth_method,
+                        "permission_preset": self.agy_permission_preset,
                         "remote_control_enabled": self.agy_remote_enabled,
                         "remote_control_state": rc_state,
                         "remote_url": "https://antigravity.google.com",
@@ -873,6 +926,16 @@ class HomeAgentSupervisor:
                     enabled = bool(data.get("enabled", True))
                     snap = supervisor.set_agy_remote_enabled(enabled)
                     self._send_json(200, {"ok": True, "status": snap})
+                    return
+
+                if path == "/api/agy/permission-preset":
+                    preset = str(data.get("preset") or "").strip().lower()
+                    try:
+                        result = supervisor.set_agy_permission_preset(preset)
+                    except ValueError as exc:
+                        self._send_json(400, {"ok": False, "error": str(exc)})
+                        return
+                    self._send_json(200, result)
                     return
 
                 if path == "/api/agy/logout":

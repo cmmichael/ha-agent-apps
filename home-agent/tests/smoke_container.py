@@ -256,6 +256,34 @@ def main(argv: list[str]) -> int:
         assert logout_resp["signed_out"] is True, logout_resp
         assert logout_resp["status"]["harnesses"]["antigravity"]["remote_control_enabled"] is False, logout_resp
 
+        # Verify host permission preset switching (turbo -> request-review) updates settings.json under AppArmor
+        turbo_raw = exec_in_container(
+            name,
+            [
+                "curl", "-sf", "-X", "POST",
+                "-H", "Content-Type: application/json",
+                "-d", '{"preset":"turbo"}',
+                "http://127.0.0.1:8099/api/agy/permission-preset",
+            ],
+        ).stdout
+        turbo_resp = json.loads(turbo_raw)
+        assert turbo_resp["permission_preset"] == "turbo", turbo_resp
+        assert turbo_resp["status"]["harnesses"]["antigravity"]["permission_preset"] == "turbo", turbo_resp
+        agy_settings = json.loads(exec_in_container(name, ["cat", "/root/.gemini/antigravity-cli/settings.json"]).stdout)
+        assert agy_settings.get("toolPermission") == "always-proceed", agy_settings
+        assert agy_settings.get("allowNonWorkspaceAccess") is True, agy_settings
+
+        reset_preset_raw = exec_in_container(
+            name,
+            [
+                "curl", "-sf", "-X", "POST",
+                "-H", "Content-Type: application/json",
+                "-d", '{"preset":"request-review"}',
+                "http://127.0.0.1:8099/api/agy/permission-preset",
+            ],
+        ).stdout
+        assert json.loads(reset_preset_raw)["permission_preset"] == "request-review", reset_preset_raw
+
         print("[OK] Hardened Docker smoke test passed:")
         if args.apparmor:
             print(f"     AppArmor enforced: {args.apparmor} (enforce)")

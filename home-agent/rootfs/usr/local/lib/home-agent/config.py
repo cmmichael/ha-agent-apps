@@ -12,6 +12,7 @@ from typing import Any
 DEFAULT_OPTIONS_PATH = pathlib.Path("/data/options.json")
 VALID_DEFAULT_UIS = {"switcher", "pi_web", "agy_hub", "terminal"}
 VALID_AGY_MODES = {"default", "accept-edits", "auto", "plan"}
+VALID_AGY_PERMISSION_PRESETS = {"request-review", "auto", "turbo"}
 VALID_THEMES = {"dark", "light"}
 
 
@@ -25,6 +26,7 @@ class AppOptions:
     agy_remote_name: str = ""
     enable_agy_hub: bool = False
     agy_default_mode: str = "default"
+    agy_permission_preset: str = "request-review"
     agy_default_model: str = ""
     gemini_api_key: str = ""
     enable_ha_mcp: bool = True
@@ -120,6 +122,10 @@ def load_options(path: pathlib.Path = DEFAULT_OPTIONS_PATH) -> AppOptions:
     if agy_mode not in VALID_AGY_MODES:
         agy_mode = "default"
 
+    agy_preset = str(raw.get("agy_permission_preset") or "request-review").strip()
+    if agy_preset not in VALID_AGY_PERMISSION_PRESETS:
+        agy_preset = "request-review"
+
     theme = str(raw.get("terminal_theme") or "dark").strip()
     if theme not in VALID_THEMES:
         theme = "dark"
@@ -133,6 +139,7 @@ def load_options(path: pathlib.Path = DEFAULT_OPTIONS_PATH) -> AppOptions:
         agy_remote_name=str(raw.get("agy_remote_name") or "").strip(),
         enable_agy_hub=_as_bool(raw.get("enable_agy_hub"), False),
         agy_default_mode=agy_mode,
+        agy_permission_preset=agy_preset,
         agy_default_model=str(raw.get("agy_default_model") or "").strip(),
         gemini_api_key=str(raw.get("gemini_api_key") or "").strip(),
         enable_ha_mcp=_as_bool(raw.get("enable_ha_mcp"), True),

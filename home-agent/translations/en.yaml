@@ -22,7 +22,10 @@ configuration:
     description: Run Antigravity's local web UI server (agy --hub) on localhost inside the container.
   agy_default_mode:
     name: Antigravity default execution mode
-    description: Default permission/execution mode written for Antigravity CLI sessions (default, accept-edits, auto, or plan).
+    description: Default execution mode written for Antigravity CLI sessions (default, accept-edits, auto, or plan).
+  agy_permission_preset:
+    name: Antigravity host permission preset
+    description: Host-level default permission preset for Antigravity CLI & Remote Control on this Home Assistant server (request-review asks before tools/commands, auto sandboxes safe commands, turbo auto-approves all commands, file access, web, MCP tools, and artifacts without prompting).
   agy_default_model:
     name: Antigravity default model
     description: Optional default model override for Antigravity CLI (leave blank to use your account default).

@@ -804,6 +804,96 @@
       font-weight: 600;
     }
 
+    /* ── Host Permission Preset Row ────────────────────────────────── */
+    .preset-row {
+      padding: 15px 26px;
+      border-top: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px 20px;
+      flex-wrap: wrap;
+    }
+
+    .preset-info {
+      min-width: 0;
+      flex: 1 1 240px;
+    }
+
+    .preset-title {
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .preset-desc {
+      margin-top: 3px;
+      font-size: 12px;
+      line-height: 1.4;
+      color: var(--muted);
+    }
+
+    .preset-desc.turbo-warn {
+      color: var(--warn);
+    }
+
+    .preset-segmented {
+      display: inline-flex;
+      align-items: center;
+      gap: 2px;
+      padding: 3px;
+      border-radius: 10px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      flex-shrink: 0;
+    }
+
+    .preset-btn {
+      appearance: none;
+      border: 1px solid transparent;
+      background: transparent;
+      color: var(--muted);
+      font-family: inherit;
+      font-size: 12px;
+      font-weight: 550;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 7px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      white-space: nowrap;
+      transition: background 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+    }
+
+    .preset-btn:hover:not(:disabled) {
+      color: var(--text);
+    }
+
+    .preset-btn.active {
+      color: var(--text);
+      background: var(--surface);
+      border-color: var(--border);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
+    }
+
+    .preset-btn.active.turbo {
+      color: var(--warn);
+      background: var(--warn-soft);
+      border-color: var(--warn-border);
+      box-shadow: none;
+      font-weight: 650;
+    }
+
+    .preset-btn:disabled {
+      opacity: 0.6;
+      cursor: wait;
+    }
+
     /* ── Action Bar ────────────────────────────────────────────────── */
     .action-bar {
       padding: 18px 26px 22px;
@@ -1047,6 +1137,9 @@
       .stat-cell { padding: 14px 16px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
       .stat-cell:nth-child(2n) { border-right: 0; }
       .stat-cell:nth-last-child(-n+2) { border-bottom: 0; }
+      .preset-row { padding: 14px 18px; }
+      .preset-segmented { width: 100%; }
+      .preset-btn { flex: 1 1 0; justify-content: center; padding: 0 8px; }
       .action-bar { padding: 16px 18px 18px; flex-direction: column; align-items: stretch; }
       .action-group { width: 100%; }
       .action-group .btn-primary { flex: 1 1 100%; }
@@ -1268,6 +1361,18 @@
                 <!-- Populated dynamically with directly available metrics only -->
               </div>
 
+              <div class="preset-row" id="agy-preset-row">
+                <div class="preset-info">
+                  <div class="preset-title">Host Default Permission Preset</div>
+                  <div class="preset-desc" id="agy-preset-desc">Asks before running tools, shell commands, or outside-workspace edits.</div>
+                </div>
+                <div class="preset-segmented" role="radiogroup" aria-label="Antigravity host permission preset">
+                  <button class="preset-btn" type="button" role="radio" aria-checked="false" data-preset="request-review">Request Review</button>
+                  <button class="preset-btn" type="button" role="radio" aria-checked="false" data-preset="auto">Auto</button>
+                  <button class="preset-btn turbo" type="button" role="radio" aria-checked="false" data-preset="turbo">⚡ Turbo</button>
+                </div>
+              </div>
+
               <div class="action-bar">
                 <div class="action-group">
                   <a class="btn-primary" id="btn-agy-open-web" href="https://antigravity.google.com" target="_blank" rel="noopener noreferrer">
@@ -1370,6 +1475,14 @@
       const btnLogout = document.getElementById("btn-agy-logout");
       const btnLogoutLabel = document.getElementById("btn-agy-logout-label");
       const statsStrip = document.getElementById("agy-stats-strip");
+      const presetButtons = document.querySelectorAll(".preset-btn");
+      const presetDesc = document.getElementById("agy-preset-desc");
+
+      const PRESET_DESCRIPTIONS = {
+        "request-review": "Asks before running shell commands, web/MCP tools, or outside-workspace edits.",
+        "auto": "Runs safe commands in sandbox; prompts before risky or irreversible host actions.",
+        "turbo": "Turbo host default: auto-approves commands, file edits, web, MCP tools & artifacts without prompting.",
+      };
 
       function setDot(id, level) {
         const el = document.getElementById(id);
@@ -1714,6 +1827,7 @@
           }
 
           renderStats(agy);
+          renderPreset(agy.permission_preset || "request-review");
         } else {
           resetLogoutConfirm();
         }
@@ -1731,6 +1845,41 @@
         }
       }
 
+      function renderPreset(preset) {
+        const activePreset = PRESET_DESCRIPTIONS[preset] ? preset : "request-review";
+        presetButtons.forEach((btn) => {
+          const active = btn.dataset.preset === activePreset;
+          btn.classList.toggle("active", active);
+          btn.setAttribute("aria-checked", active ? "true" : "false");
+        });
+        presetDesc.textContent = PRESET_DESCRIPTIONS[activePreset];
+        presetDesc.classList.toggle("turbo-warn", activePreset === "turbo");
+      }
+
+      async function setPermissionPreset(preset) {
+        if (state.status?.harnesses?.antigravity?.permission_preset === preset) return;
+        showError("");
+        presetButtons.forEach((btn) => { btn.disabled = true; });
+        try {
+          const resp = await fetch("api/agy/permission-preset", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ preset }),
+          });
+          const data = await resp.json();
+          if (data.status) {
+            renderStatus(data.status);
+          } else if (data.error) {
+            showError("Could not change host preset: " + data.error);
+          }
+        } catch (err) {
+          console.error("Failed to update host permission preset", err);
+          showError("Could not reach Home Agent to update host permission preset.");
+        } finally {
+          presetButtons.forEach((btn) => { btn.disabled = false; });
+        }
+      }
+
       async function refresh() {
         try {
           const resp = await fetch("api/status", { cache: "no-store" });
@@ -1744,6 +1893,7 @@
       }
 
       tabs.forEach((btn) => btn.addEventListener("click", () => selectTab(btn.dataset.tab)));
+      presetButtons.forEach((btn) => btn.addEventListener("click", () => setPermissionPreset(btn.dataset.preset)));
       btnSetup.addEventListener("click", () => launchOneClickSetup(false));
       btnResume.addEventListener("click", () => toggleRemoteControl(true));
       btnPause.addEventListener("click", () => toggleRemoteControl(false));

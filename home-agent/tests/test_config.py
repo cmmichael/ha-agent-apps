@@ -22,6 +22,7 @@ class TestConfig(unittest.TestCase):
             self.assertFalse(opts.enable_agy_remote_control)
             self.assertFalse(opts.enable_agy_hub)
             self.assertEqual(opts.agy_default_mode, "default")
+            self.assertEqual(opts.agy_permission_preset, "request-review")
             self.assertEqual(opts.terminal_font_size, 14)
 
     def test_invalid_json_falls_back_safely(self) -> None:
@@ -40,6 +41,7 @@ class TestConfig(unittest.TestCase):
                     "default_ui": "unknown",
                     "terminal_font_size": 99,
                     "agy_default_mode": "invalid",
+                    "agy_permission_preset": "bogus",
                     "gemini_api_key": "super-secret-value",
                     "pi_web_allowed_hosts": ["ha.example.com", ""],
                 },
@@ -48,10 +50,14 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(opts.default_ui, "switcher")
             self.assertEqual(opts.terminal_font_size, 24)
             self.assertEqual(opts.agy_default_mode, "default")
+            self.assertEqual(opts.agy_permission_preset, "request-review")
             self.assertEqual(opts.pi_web_allowed_hosts, ("ha.example.com",))
             summary = opts.redacted_summary()
             self.assertEqual(summary["gemini_api_key"], "***set***")
             self.assertNotIn("super-secret-value", str(summary))
+
+            write_json_atomic(path, {"agy_permission_preset": "turbo"})
+            self.assertEqual(load_options(path).agy_permission_preset, "turbo")
 
     def test_atomic_json_roundtrip(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

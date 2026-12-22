@@ -193,6 +193,43 @@ class TestSupervisor(unittest.TestCase):
             self.assertIsNone(out["status"]["harnesses"]["antigravity"]["stats"]["conversations_total"])
             self.assertFalse(out["status"]["harnesses"]["antigravity"]["remote_control_enabled"])
 
+    def test_host_permission_preset_turbo_updates_settings_and_rc_cmd(self) -> None:
+        from config import read_json_safe
+
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = RuntimePaths(
+                home_dir=pathlib.Path(tmp) / "root",
+                data_dir=pathlib.Path(tmp) / "data",
+                run_dir=pathlib.Path(tmp) / "run",
+            )
+            sup = HomeAgentSupervisor(AppOptions(agy_permission_preset="request-review"), paths, pathlib.Path(tmp) / "nginx.conf")
+            self.assertEqual(sup.status_snapshot()["harnesses"]["antigravity"]["permission_preset"], "request-review")
+            self.assertNotIn("--dangerously-skip-permissions", sup._agy_rc_cmd())
+
+            res = sup.set_agy_permission_preset("turbo")
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["permission_preset"], "turbo")
+            self.assertEqual(res["status"]["harnesses"]["antigravity"]["permission_preset"], "turbo")
+            self.assertIn("--dangerously-skip-permissions", sup._agy_rc_cmd())
+
+            settings = read_json_safe(paths.gemini_state / "antigravity-cli/settings.json")
+            self.assertEqual(settings["toolPermission"], "always-proceed")
+            self.assertTrue(settings["allowNonWorkspaceAccess"])
+            self.assertEqual(settings["artifactReviewPolicy"], "always-proceed")
+
+            # Persists across restarts while App option remains unchanged
+            sup2 = HomeAgentSupervisor(AppOptions(agy_permission_preset="request-review"), paths, pathlib.Path(tmp) / "nginx.conf")
+            self.assertEqual(sup2.agy_permission_preset, "turbo")
+            self.assertIn("--dangerously-skip-permissions", sup2._agy_rc_cmd())
+
+            # Changing the HA App option overrides prior runtime UI toggle
+            sup3 = HomeAgentSupervisor(AppOptions(agy_permission_preset="auto"), paths, pathlib.Path(tmp) / "nginx.conf")
+            self.assertEqual(sup3.agy_permission_preset, "auto")
+            self.assertNotIn("--dangerously-skip-permissions", sup3._agy_rc_cmd())
+
+            with self.assertRaises(ValueError):
+                sup3.set_agy_permission_preset("invalid-mode")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -115,6 +115,28 @@ class TestProvision(unittest.TestCase):
             configure_antigravity(AppOptions(agy_default_mode="accept-edits"), paths)
             agy_settings = read_json_safe(paths.gemini_state / "antigravity-cli/settings.json")
             self.assertEqual(agy_settings["agentMode"], "accept-edits")
+            self.assertEqual(agy_settings["toolPermission"], "request-review")
+
+    def test_agy_turbo_and_auto_permission_presets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self._make_paths(tmp)
+            setup_persistent_links(paths)
+
+            configure_antigravity(AppOptions(agy_permission_preset="turbo", working_directory="/homeassistant"), paths)
+            turbo = read_json_safe(paths.gemini_state / "antigravity-cli/settings.json")
+            self.assertEqual(turbo["toolPermission"], "always-proceed")
+            self.assertTrue(turbo["allowNonWorkspaceAccess"])
+            self.assertEqual(turbo["artifactReviewPolicy"], "always-proceed")
+            self.assertFalse(turbo["enableTerminalSandbox"])
+            self.assertEqual(turbo["agentMode"], "accept-edits")
+            self.assertIn("/homeassistant", turbo["trustedWorkspaces"])
+
+            configure_antigravity(AppOptions(agy_permission_preset="auto"), paths)
+            auto = read_json_safe(paths.gemini_state / "antigravity-cli/settings.json")
+            self.assertEqual(auto["toolPermission"], "proceed-in-sandbox")
+            self.assertFalse(auto["allowNonWorkspaceAccess"])
+            self.assertTrue(auto["enableTerminalSandbox"])
+            self.assertEqual(auto["agentMode"], "auto")
 
     def test_instructions_preserve_user_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

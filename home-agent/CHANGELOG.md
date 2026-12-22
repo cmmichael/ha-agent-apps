@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.3] - 2026-12-22
+
+### Added
+- **Host-default Antigravity permission preset (`agy_permission_preset`):** Added an opt-in `request-review` (default) / `auto` / `turbo` host preset in Home Assistant App Configuration and a live **Host Default Permission Preset** switcher (`POST /api/agy/permission-preset`) in the signed-in Home Agent UI.
+  - Selecting **Turbo** writes `toolPermission: "always-proceed"`, `allowNonWorkspaceAccess: true`, `artifactReviewPolicy: "always-proceed"`, `enableTerminalSandbox: false`, `agentMode: "accept-edits"` (when default), trusts `working_directory`, and runs `agy --dangerously-skip-permissions --remote-control server run` so remote sessions inherit Turbo automatically on the Home Assistant host.
+
 ## [0.1.2] - 2026-12-22
 
 ### Changed

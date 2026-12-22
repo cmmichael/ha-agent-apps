@@ -12,7 +12,7 @@ import subprocess
 from dataclasses import dataclass
 from typing import Callable
 
-from config import AppOptions, read_json_safe, write_json_atomic
+from config import VALID_AGY_PERMISSION_PRESETS, AppOptions, read_json_safe, write_json_atomic
 
 LOG = logging.getLogger("home-agent.provision")
 
@@ -156,6 +156,64 @@ def sync_bundled_skills(paths: RuntimePaths) -> None:
             shutil.copytree(skill_dir, dst_dir, dirs_exist_ok=True)
 
 
+def resolve_agy_permission_preset(options: AppOptions, paths: RuntimePaths) -> str:
+    """Resolve effective host permission preset, honoring runtime UI overrides until App options change."""
+    state_file = paths.state_dir / "agy-permission-preset.json"
+    saved = read_json_safe(state_file, default={})
+    if isinstance(saved, dict):
+        preset = str(saved.get("preset") or "").strip()
+        base_option = str(saved.get("base_option") or "").strip()
+        if preset in VALID_AGY_PERMISSION_PRESETS and base_option == options.agy_permission_preset:
+            return preset
+    return options.agy_permission_preset
+
+
+def apply_agy_permission_preset(options: AppOptions, paths: RuntimePaths, preset: str) -> dict[str, object]:
+    """Write Antigravity CLI settings.json reflecting the selected host permission preset."""
+    if preset not in VALID_AGY_PERMISSION_PRESETS:
+        raise ValueError(f"Unsupported Antigravity permission preset: {preset}")
+
+    settings_path = paths.gemini_state / "antigravity-cli" / "settings.json"
+    settings = read_json_safe(settings_path, default={})
+    if not isinstance(settings, dict):
+        settings = {}
+    settings.setdefault("$schema", "https://antigravity.google/schemas/v1/settings.json")
+    settings.pop("defaultMode", None)
+
+    if preset == "turbo":
+        settings["toolPermission"] = "always-proceed"
+        settings["allowNonWorkspaceAccess"] = True
+        settings["artifactReviewPolicy"] = "always-proceed"
+        settings["enableTerminalSandbox"] = False
+        # In Turbo mode, also auto-approve workspace edits unless user picked another explicit mode
+        settings["agentMode"] = "accept-edits" if options.agy_default_mode == "default" else options.agy_default_mode
+        trusted = settings.get("trustedWorkspaces")
+        if not isinstance(trusted, list):
+            trusted = []
+        if options.working_directory and options.working_directory not in trusted:
+            trusted = [*trusted, options.working_directory]
+        settings["trustedWorkspaces"] = trusted
+    elif preset == "auto":
+        settings["toolPermission"] = "proceed-in-sandbox"
+        settings["allowNonWorkspaceAccess"] = False
+        settings["artifactReviewPolicy"] = "asks-for-review"
+        settings["enableTerminalSandbox"] = True
+        settings["agentMode"] = "auto" if options.agy_default_mode == "default" else options.agy_default_mode
+    else:
+        # Per https://antigravity.google/schemas/v1/settings.json, "" enforces default mode
+        # (omitting agentMode defaults to "auto" on CLI 1.5.7+).
+        settings["toolPermission"] = "request-review"
+        settings["allowNonWorkspaceAccess"] = False
+        settings["artifactReviewPolicy"] = "asks-for-review"
+        settings["enableTerminalSandbox"] = False
+        settings["agentMode"] = "" if options.agy_default_mode == "default" else options.agy_default_mode
+
+    if options.agy_default_model:
+        settings["model"] = options.agy_default_model
+    write_json_atomic(settings_path, settings, mode=0o600)
+    return settings
+
+
 def configure_antigravity(options: AppOptions, paths: RuntimePaths) -> None:
     """Configure Antigravity CLI hostname, execution defaults, MCP servers, and lifecycle hooks."""
     remote_name = options.agy_remote_name or socket.gethostname()
@@ -171,18 +229,8 @@ def configure_antigravity(options: AppOptions, paths: RuntimePaths) -> None:
     cfg["userSettings"] = user_settings
     write_json_atomic(cfg_path, cfg, mode=0o600)
 
-    settings_path = paths.gemini_state / "antigravity-cli" / "settings.json"
-    settings = read_json_safe(settings_path, default={})
-    if not isinstance(settings, dict):
-        settings = {}
-    settings.setdefault("$schema", "https://antigravity.google/schemas/v1/settings.json")
-    # Per https://antigravity.google/schemas/v1/settings.json, "" enforces default mode
-    # (omitting agentMode defaults to "auto" on CLI 1.5.7+).
-    settings["agentMode"] = "" if options.agy_default_mode == "default" else options.agy_default_mode
-    settings.pop("defaultMode", None)
-    if options.agy_default_model:
-        settings["model"] = options.agy_default_model
-    write_json_atomic(settings_path, settings, mode=0o600)
+    effective_preset = resolve_agy_permission_preset(options, paths)
+    apply_agy_permission_preset(options, paths, effective_preset)
 
     mcp_path = paths.gemini_state / "config" / "mcp_config.json"
     mcp = read_json_safe(mcp_path, default={})
