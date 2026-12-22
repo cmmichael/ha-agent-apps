@@ -147,7 +147,11 @@ def configure_antigravity(options: AppOptions, paths: RuntimePaths) -> None:
     settings = read_json_safe(settings_path, default={})
     if not isinstance(settings, dict):
         settings = {}
-    settings["defaultMode"] = options.agy_default_mode
+    settings.setdefault("$schema", "https://antigravity.google/schemas/v1/settings.json")
+    # Per https://antigravity.google/schemas/v1/settings.json, "" enforces default mode
+    # (omitting agentMode defaults to "auto" on CLI 1.5.7+).
+    settings["agentMode"] = "" if options.agy_default_mode == "default" else options.agy_default_mode
+    settings.pop("defaultMode", None)
     if options.agy_default_model:
         settings["model"] = options.agy_default_model
     write_json_atomic(settings_path, settings, mode=0o600)
@@ -363,13 +367,28 @@ http {{
         absolute_redirect off;
         port_in_redirect off;
 
+        # Restrict Ingress port strictly to Home Assistant Supervisor and local health checks.
+        allow 172.30.32.2;
+        allow 127.0.0.1;
+        allow ::1;
+        deny all;
+
         location = /healthz {{
-            default_type text/plain;
-            return 200 "ok\\n";
+            proxy_pass http://127.0.0.1:8098/healthz;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            add_header Cache-Control "no-store";
         }}
 
         location = /api/status {{
             proxy_pass http://127.0.0.1:8098/api/status;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            add_header Cache-Control "no-store";
+        }}
+
+        location = /agy-hub-launch {{
+            proxy_pass http://127.0.0.1:8098/api/hub-redirect;
             proxy_http_version 1.1;
             proxy_set_header Host $http_host;
             add_header Cache-Control "no-store";

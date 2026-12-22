@@ -1,4 +1,4 @@
-"""Multi-process supervisor and live status API for Home Agent."""
+"""Multi-process supervisor and live status/health API for Home Agent."""
 
 from __future__ import annotations
 
@@ -26,7 +26,9 @@ def probe_version(cmd: list[str], timeout: float = 10.0) -> str:
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
         if res.returncode == 0:
-            return (res.stdout or res.stderr).strip().splitlines()[0]
+            lines = (res.stdout or res.stderr).strip().splitlines()
+            if lines:
+                return lines[0]
     except Exception:
         pass
     return "unavailable"
@@ -47,8 +49,52 @@ def check_agy_signed_in(env: dict[str, str], timeout: float = 10.0) -> bool:
         return False
 
 
+def stop_tmux_sessions(grace_s: float = 4.0) -> None:
+    """Gracefully signal processes running inside tmux panes before killing the server."""
+    try:
+        res = subprocess.run(
+            ["tmux", "list-panes", "-a", "-F", "#{pane_pid}"],
+            capture_output=True,
+            text=True,
+            timeout=5.0,
+            check=False,
+        )
+    except Exception:
+        return
+
+    if res.returncode != 0:
+        return
+
+    pane_pids = [int(p) for p in res.stdout.split() if p.isdigit()]
+    for pid in pane_pids:
+        try:
+            subprocess.run(["pkill", "-TERM", "-P", str(pid)], capture_output=True, timeout=3.0, check=False)
+            os.kill(pid, signal.SIGTERM)
+        except OSError:
+            pass
+
+    deadline = time.monotonic() + grace_s
+    while pane_pids and time.monotonic() < deadline:
+        alive = []
+        for pid in pane_pids:
+            try:
+                os.kill(pid, 0)
+                alive.append(pid)
+            except OSError:
+                pass
+        if not alive:
+            break
+        pane_pids = alive
+        time.sleep(0.2)
+
+    try:
+        subprocess.run(["tmux", "kill-server"], capture_output=True, timeout=3.0, check=False)
+    except Exception:
+        pass
+
+
 class ManagedProcess:
-    """Supervise a child process with exponential backoff and a fast-fail circuit breaker."""
+    """Supervise a child process with exponential backoff and optional circuit breaker."""
 
     def __init__(
         self,
@@ -57,7 +103,7 @@ class ManagedProcess:
         *,
         cwd: str | None = None,
         env: dict[str, str] | None = None,
-        max_fast_fails: int = 5,
+        max_fast_fails: int | None = 5,
         fast_fail_window_s: float = 5.0,
         on_line: Callable[[str], None] | None = None,
     ) -> None:
@@ -143,7 +189,7 @@ class ManagedProcess:
                 self.fast_fails = 0
                 self.backoff_s = 2.0
 
-            if self.fast_fails >= self.max_fast_fails:
+            if self.max_fast_fails is not None and self.fast_fails >= self.max_fast_fails:
                 self.tripped = True
                 LOG.error(
                     "[%s] Exited %d times in <%.0fs (last rc=%s); halting restarts to avoid thrashing",
@@ -205,10 +251,11 @@ class HomeAgentSupervisor:
         self.agy_signed_in = False
         self.agy_last_auth_check = 0.0
         self.agy_hub_ready = False
-        self.agy_hub_token = ""
+        self._agy_hub_token = ""
 
         self.base_env = self._build_env()
         self.services: list[ManagedProcess] = []
+        self.ttyd_proc: ManagedProcess | None = None
         self.agy_rc_proc: ManagedProcess | None = None
         self.agy_hub_proc: ManagedProcess | None = None
         self._http_server: http.server.ThreadingHTTPServer | None = None
@@ -242,10 +289,9 @@ class HomeAgentSupervisor:
         if match:
             with self.lock:
                 self.agy_hub_ready = True
-                self.agy_hub_token = match.group(2)
+                self._agy_hub_token = match.group(2)
             LOG.info("[agy-hub] Local Antigravity Web Hub is listening on port %s", match.group(1))
         elif line.strip():
-            # Never log raw token URLs
             if "#t=" not in line:
                 LOG.info("[agy-hub] %s", line)
 
@@ -284,13 +330,22 @@ class HomeAgentSupervisor:
                 ManagedProcess("pi-web-server", ["pi-web-server"], cwd=workdir, env=self.base_env)
             )
 
-        self.services.append(ManagedProcess("ttyd", self._ttyd_cmd(), cwd=workdir, env=self.base_env))
+        # Core fallback terminal and Ingress proxy keep recovering with capped backoff (never tripped permanently)
+        self.ttyd_proc = ManagedProcess(
+            "ttyd",
+            self._ttyd_cmd(),
+            cwd=workdir,
+            env=self.base_env,
+            max_fast_fails=None,
+        )
+        self.services.append(self.ttyd_proc)
         self.services.append(
             ManagedProcess(
                 "nginx",
                 ["nginx", "-g", "daemon off;", "-c", str(self.nginx_conf)],
                 cwd=workdir,
                 env=self.base_env,
+                max_fast_fails=None,
             )
         )
 
@@ -310,6 +365,15 @@ class HomeAgentSupervisor:
                 env=self.base_env,
                 on_line=self._on_agy_hub_line,
             )
+
+    def is_healthy(self) -> bool:
+        return self.ttyd_proc is not None and self.ttyd_proc.running
+
+    def hub_redirect_location(self) -> str | None:
+        with self.lock:
+            if self.options.enable_agy_hub and self._agy_hub_token:
+                return f"agy-hub/#t={self._agy_hub_token}"
+            return None
 
     def status_snapshot(self) -> dict[str, Any]:
         with self.lock:
@@ -349,7 +413,6 @@ class HomeAgentSupervisor:
                         "hub_enabled": self.options.enable_agy_hub,
                         "hub_state": hub_state,
                         "hub_ready": self.agy_hub_ready,
-                        "hub_path": f"agy-hub/#t={self.agy_hub_token}" if (self.options.enable_agy_hub and self.agy_hub_token) else None,
                     },
                     "terminal": {
                         "state": svc_map.get("ttyd", "stopped"),
@@ -365,17 +428,43 @@ class HomeAgentSupervisor:
 
         class Handler(http.server.BaseHTTPRequestHandler):
             def do_GET(self) -> None:  # noqa: N802
-                if self.path.split("?", 1)[0] != "/api/status":
-                    self.send_response(404)
+                path = self.path.split("?", 1)[0]
+                if path == "/healthz":
+                    healthy = supervisor.is_healthy()
+                    body = b"ok\n" if healthy else b"degraded: terminal not running\n"
+                    self.send_response(200 if healthy else 503)
+                    self.send_header("Content-Type", "text/plain")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+
+                if path == "/api/status":
+                    body = json.dumps(supervisor.status_snapshot()).encode("utf-8")
+                    self.send_response(200)
+                    self.send_header("Content-Type", "application/json")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.send_header("Cache-Control", "no-store")
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+
+                if path == "/api/hub-redirect":
+                    location = supervisor.hub_redirect_location()
+                    if not location:
+                        self.send_response(503)
+                        self.send_header("Cache-Control", "no-store")
+                        self.end_headers()
+                        return
+                    self.send_response(302)
+                    self.send_header("Location", location)
+                    self.send_header("Cache-Control", "no-store")
                     self.end_headers()
                     return
-                body = json.dumps(supervisor.status_snapshot()).encode("utf-8")
-                self.send_response(200)
-                self.send_header("Content-Type", "application/json")
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("Cache-Control", "no-store")
+
+                self.send_response(404)
                 self.end_headers()
-                self.wfile.write(body)
 
             def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
                 return
@@ -383,14 +472,11 @@ class HomeAgentSupervisor:
         self._http_server = http.server.ThreadingHTTPServer(("127.0.0.1", 8098), Handler)
         thread = threading.Thread(target=self._http_server.serve_forever, name="status-api", daemon=True)
         thread.start()
-        LOG.info("Status API listening on 127.0.0.1:8098")
+        LOG.info("Status/health API listening on 127.0.0.1:8098")
 
     def _tick_agy(self, now: float) -> None:
         if self.agy_hub_proc is not None:
             self.agy_hub_proc.tick(now)
-
-        if not self.options.enable_agy_remote_control:
-            return
 
         check_interval = 60.0 if self.agy_signed_in else 15.0
         if now - self.agy_last_auth_check >= check_interval:
@@ -399,18 +485,19 @@ class HomeAgentSupervisor:
                 prev = self.agy_signed_in
                 self.agy_signed_in = signed_in
                 self.agy_last_auth_check = now
-            if signed_in and not prev:
-                LOG.info("Antigravity CLI authentication detected; enabling Remote Control server")
-                if self.agy_rc_proc is not None:
-                    self.agy_rc_proc.tripped = False
-                    self.agy_rc_proc.fast_fails = 0
-                    self.agy_rc_proc.next_start_at = 0.0
-            elif not signed_in and prev:
-                LOG.warning("Antigravity CLI credentials no longer valid; pausing Remote Control server")
-                if self.agy_rc_proc is not None:
-                    self.agy_rc_proc.stop()
+            if self.options.enable_agy_remote_control:
+                if signed_in and not prev:
+                    LOG.info("Antigravity CLI authentication detected; starting Remote Control server")
+                    if self.agy_rc_proc is not None:
+                        self.agy_rc_proc.tripped = False
+                        self.agy_rc_proc.fast_fails = 0
+                        self.agy_rc_proc.next_start_at = 0.0
+                elif not signed_in and prev:
+                    LOG.warning("Antigravity CLI credentials no longer valid; pausing Remote Control server")
+                    if self.agy_rc_proc is not None:
+                        self.agy_rc_proc.stop()
 
-        if self.agy_signed_in and self.agy_rc_proc is not None:
+        if self.options.enable_agy_remote_control and self.agy_signed_in and self.agy_rc_proc is not None:
             self.agy_rc_proc.tick(now)
 
     def handle_signal(self, signum: int, _frame: Any) -> None:
@@ -424,7 +511,6 @@ class HomeAgentSupervisor:
         self._init_services()
         self._start_status_api()
 
-        # Start pi-web-sessiond briefly ahead of pi-web-server so its socket is warm
         for svc in self.services:
             svc.start()
             if svc.name == "pi-web-sessiond":
@@ -455,6 +541,9 @@ class HomeAgentSupervisor:
             self.agy_rc_proc.stop(grace_s=6.0)
         if self.agy_hub_proc is not None:
             self.agy_hub_proc.stop(grace_s=4.0)
+        # Gracefully stop processes inside detached tmux sessions before stopping ttyd
+        if self.options.terminal_persistence:
+            stop_tmux_sessions(grace_s=4.0)
         for svc in reversed(self.services):
             svc.stop(grace_s=4.0)
         if self._http_server is not None:

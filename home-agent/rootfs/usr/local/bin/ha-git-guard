@@ -2,8 +2,8 @@
 """AppArmor-safe Git pre-commit guard for Home Assistant configuration repositories.
 
 Usage:
-  ha-git-guard check [repo-path]      Scan staged files for secrets and YAML/JSON syntax errors
-  ha-git-guard install [repo-path]    Wire core.hooksPath to /usr/local/share/home-agent/git-hooks
+  ha-git-guard check [repo-path]                Scan staged files for secrets and YAML/JSON syntax errors
+  ha-git-guard install [repo-path] [--force]    Wire core.hooksPath (refuses to overwrite an existing hook without --force)
 """
 
 from __future__ import annotations
@@ -17,17 +17,30 @@ import sys
 
 SECRET_PATH_PATTERNS = (
     re.compile(r"(^|/)secrets\.yaml$"),
+    re.compile(r"(^|/)\.git-credentials$"),
+    re.compile(r"(^|/)\.netrc$"),
+    re.compile(r"(^|/)\.env(\.[^/]+)?$"),
+    re.compile(r"(^|/)claudecode_jobs\.yaml$"),
     re.compile(r"^\.cloud/"),
     re.compile(
         r"^\.storage/(auth|auth_provider\..*|auth_module\..*|core\.config_entries|"
-        r"application_credentials|cloud|mobile_app|onboarding)$"
+        r"application_credentials|cloud.*|hassio.*|mobile_app|onboarding|person)$"
     ),
     re.compile(r"(^|/)home-assistant_v2\.db"),
     re.compile(r"(^|/)zigbee\.db"),
-    re.compile(r"\.(pem|key|p12|pfx|kdbx|token)$"),
+    re.compile(r"(^|/)SERVICE_ACCOUNT\.json$"),
+    re.compile(r"\.(pem|key|p12|pfx|jks|ppk|kdbx|token)$"),
 )
 
-PRIVATE_KEY_RE = re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")
+SECRET_CONTENT_PATTERNS = (
+    ("private key", re.compile(rb"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+    ("GitHub token", re.compile(rb"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b")),
+    ("GitHub fine-grained PAT", re.compile(rb"\bgithub_pat_[A-Za-z0-9_]{30,}\b")),
+    ("Google API key", re.compile(rb"\bAIza[0-9A-Za-z_-]{35}\b")),
+    ("Anthropic API key", re.compile(rb"\bsk-ant-[A-Za-z0-9_-]{20,}\b")),
+    ("OpenAI-style API key", re.compile(rb"\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}\b")),
+    ("JWT / HA long-lived token", re.compile(rb"\beyJhbGciOi[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")),
+)
 
 
 def _git(repo: pathlib.Path, *args: str) -> bytes:
@@ -75,12 +88,14 @@ def check_staged(repo: pathlib.Path) -> list[str]:
             errors.append(f"Secret or runtime database staged: {rel}")
             continue
 
+        blob = _git(repo, "show", f":{rel}")
+        for label, pattern in SECRET_CONTENT_PATTERNS:
+            if pattern.search(blob):
+                errors.append(f"Potential {label} detected in staged file: {rel}")
+
+        # Skip syntax validation on third-party component/frontend bundles, but never skip secret checks above
         if rel.startswith(("custom_components/", "www/community/")):
             continue
-
-        blob = _git(repo, "show", f":{rel}")
-        if PRIVATE_KEY_RE.search(blob):
-            errors.append(f"Private key material detected in staged file: {rel}")
 
         lower = rel.lower()
         if lower.endswith((".yaml", ".yml")):
@@ -96,22 +111,39 @@ def check_staged(repo: pathlib.Path) -> list[str]:
     return errors
 
 
-def install_hook(repo: pathlib.Path) -> None:
+def install_hook(repo: pathlib.Path, *, force: bool = False) -> int:
     hooks_dir = pathlib.Path("/usr/local/share/home-agent/git-hooks")
+    existing = subprocess.run(
+        ["git", "-C", str(repo), "config", "--local", "--get", "core.hooksPath"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    current = existing.stdout.strip()
+    if current and current != str(hooks_dir) and not force:
+        print(
+            f"Refusing to overwrite existing git core.hooksPath ({current}) in {repo}.\n"
+            "Note: paths inside one Home Assistant App container are invisible to other Apps.\n"
+            "Re-run with --force only if you intentionally want to replace it.",
+            file=sys.stderr,
+        )
+        return 1
+
     subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath", str(hooks_dir)], check=True)
     print(f"Configured git core.hooksPath -> {hooks_dir} in {repo}")
+    return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Home Assistant Git pre-commit safety guard.")
     parser.add_argument("action", choices=("check", "install"))
     parser.add_argument("repo", nargs="?", default="/homeassistant")
+    parser.add_argument("--force", action="store_true", help="Overwrite an existing git core.hooksPath during install")
     args = parser.parse_args(argv)
 
     repo = pathlib.Path(args.repo)
     if args.action == "install":
-        install_hook(repo)
-        return 0
+        return install_hook(repo, force=args.force)
 
     try:
         errors = check_staged(repo)

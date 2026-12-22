@@ -31,10 +31,10 @@ options:
   working_directory: /homeassistant
   enable_pi_web: true
   pi_web_allowed_hosts: []
-  enable_agy_remote_control: true
+  enable_agy_remote_control: false
   agy_remote_name: ""
   enable_agy_hub: false
-  agy_default_mode: accept-edits
+  agy_default_mode: default
   agy_default_model: ""
   gemini_api_key: ""
   enable_ha_mcp: true

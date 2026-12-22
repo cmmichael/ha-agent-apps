@@ -1,76 +1,136 @@
 #!/usr/bin/env python3
-"""Live Docker smoke test for the Home Agent container image."""
+"""Live Docker smoke test for the Home Agent container image.
+
+Verifies:
+1. Ingress IP firewall: non-Ingress host-bridge requests to :8099 receive 403 Forbidden.
+2. Loopback requests (matching Supervisor Ingress path): /healthz, /, /pi/, /terminal/, /api/status return 200.
+3. PI WEB Ingress path safety: asset URLs in /pi/ HTML are relative (never leading '/') and load with 200 under /pi/.
+4. Antigravity CLI (agy): --help, login --status, server run --help, and mcp list (homeassistant) all work.
+5. Pi Coding Agent (pi): pi mcp list reads ~/.pi/agent/mcp.json and lists homeassistant.
+6. Companion CLIs: gh and ha are installed and runnable.
+"""
 
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import time
+import urllib.error
 import urllib.request
 
 
-def http_get(url: str, timeout: float = 5.0) -> tuple[int, str]:
-    with urllib.request.urlopen(url, timeout=timeout) as resp:
-        return resp.status, resp.read().decode("utf-8", errors="replace")
+def exec_in_container(name: str, cmd: list[str], *, check: bool = True) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["docker", "exec", name, *cmd],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=check,
+    )
 
 
-def wait_for_200(url: str, deadline: float) -> str:
+def container_curl(name: str, path: str) -> tuple[int, str]:
+    res = exec_in_container(
+        name,
+        ["curl", "-sS", "-w", "\n%{http_code}", f"http://127.0.0.1:8099{path}"],
+        check=False,
+    )
+    if res.returncode != 0:
+        return 0, res.stderr
+    lines = res.stdout.rsplit("\n", 1)
+    if len(lines) != 2 or not lines[1].isdigit():
+        return 0, res.stdout
+    return int(lines[1]), lines[0]
+
+
+def wait_for_200(name: str, path: str, deadline: float) -> str:
     last_err = ""
     while time.monotonic() < deadline:
-        try:
-            code, body = http_get(url)
-            if code == 200:
-                return body
-            last_err = f"HTTP {code}"
-        except Exception as exc:
-            last_err = str(exc)
+        code, body = container_curl(name, path)
+        if code == 200:
+            return body
+        last_err = f"HTTP {code}: {body[:200]}"
         time.sleep(1.0)
-    raise RuntimeError(f"Timed out waiting for 200 OK from {url} (last error: {last_err})")
+    raise RuntimeError(f"Timed out waiting for 200 OK from {path} ({last_err})")
 
 
 def main(argv: list[str]) -> int:
     image = argv[1] if len(argv) > 1 else "ha-agent-apps/home-agent:dev"
     name = f"home-agent-smoke-{int(time.time())}"
-    port = 18099
+    host_port = 18099
 
-    cmd = [
-        "docker",
-        "run",
-        "-d",
-        "--rm",
-        "--name",
-        name,
-        "-p",
-        f"127.0.0.1:{port}:8099",
-        image,
-    ]
-    subprocess.run(cmd, check=True)
+    subprocess.run(
+        ["docker", "run", "-d", "--rm", "--name", name, "-p", f"127.0.0.1:{host_port}:8099", image],
+        check=True,
+    )
     try:
         deadline = time.monotonic() + 60.0
 
-        health_body = wait_for_200(f"http://127.0.0.1:{port}/healthz", deadline)
+        # 1. Core loopback routes (same nginx allow path as Supervisor 172.30.32.2)
+        health_body = wait_for_200(name, "/healthz", deadline)
         assert health_body.strip() == "ok", f"Bad /healthz: {health_body!r}"
 
-        root_body = wait_for_200(f"http://127.0.0.1:{port}/", deadline)
+        root_body = wait_for_200(name, "/", deadline)
         assert "Home Agent" in root_body, "Switcher UI did not load at /"
 
-        pi_body = wait_for_200(f"http://127.0.0.1:{port}/pi/", deadline)
-        assert "<html" in pi_body.lower(), "PI WEB did not return HTML at /pi/"
-
-        term_body = wait_for_200(f"http://127.0.0.1:{port}/terminal/", deadline)
+        term_body = wait_for_200(name, "/terminal/", deadline)
         assert "<html" in term_body.lower(), "Terminal did not return HTML at /terminal/"
 
-        status_raw = wait_for_200(f"http://127.0.0.1:{port}/api/status", deadline)
+        # 2. PI WEB nested-path Ingress check: verify HTML & relative assets load under /pi/
+        pi_body = wait_for_200(name, "/pi/", deadline)
+        assert "<html" in pi_body.lower(), "PI WEB did not return HTML at /pi/"
+        asset_refs = re.findall(r"""(?:src|href)=["']([^"']+\.(?:js|css))["']""", pi_body)
+        assert asset_refs, f"No JS/CSS assets found in /pi/ HTML: {pi_body[:400]}"
+        for ref in asset_refs:
+            assert not ref.startswith("/"), f"PI WEB emitted root-absolute asset URL '{ref}' which breaks HA Ingress"
+        first_asset = asset_refs[0].lstrip("./")
+        asset_code, _ = container_curl(name, f"/pi/{first_asset}")
+        assert asset_code == 200, f"PI WEB asset /pi/{first_asset} returned HTTP {asset_code}"
+
+        # 3. Verify Ingress IP firewall rejects non-Ingress host-bridge connections with 403
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{host_port}/terminal/", timeout=5.0)
+            raise AssertionError("Expected 403 Forbidden from non-Ingress Docker bridge IP, but got 200!")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 403, f"Expected 403 Forbidden from non-Ingress IP, got HTTP {exc.code}"
+
+        # 4. Verify /api/status shape & safe defaults
+        status_raw = wait_for_200(name, "/api/status", deadline)
         status = json.loads(status_raw)
         assert status["versions"]["agy"] != "unavailable", f"agy missing: {status}"
         assert status["versions"]["pi"] != "unavailable", f"pi missing: {status}"
-        assert status["harnesses"]["pi_web"]["sessiond"] == "running", f"pi-web-sessiond not running: {status}"
-        assert status["harnesses"]["pi_web"]["server"] == "running", f"pi-web-server not running: {status}"
-        assert status["harnesses"]["terminal"]["state"] == "running", f"ttyd not running: {status}"
-        assert status["harnesses"]["antigravity"]["remote_control_state"] == "awaiting_login", status
+        assert status["harnesses"]["pi_web"]["sessiond"] == "running", status
+        assert status["harnesses"]["pi_web"]["server"] == "running", status
+        assert status["harnesses"]["terminal"]["state"] == "running", status
+        assert status["harnesses"]["antigravity"]["remote_control_enabled"] is False, status
+        assert status["harnesses"]["antigravity"]["remote_control_state"] == "disabled", status
+        assert "hub_path" not in status["harnesses"]["antigravity"], status
 
-        print("[OK] Docker smoke test passed:")
+        # 5. Verify agy CLI subcommands & MCP registration are real inside the container
+        agy_help = exec_in_container(name, ["agy", "--help"])
+        for expected in ("--remote-control", "--hub", "server", "login", "mcp"):
+            assert expected in agy_help.stdout, f"agy --help missing '{expected}'"
+
+        agy_login = exec_in_container(name, ["agy", "login", "--status"], check=False)
+        assert agy_login.returncode == 1 and "not signed in" in (agy_login.stdout + agy_login.stderr).lower(), (
+            f"Unexpected agy login --status output: rc={agy_login.returncode} out={agy_login.stdout} err={agy_login.stderr}"
+        )
+        exec_in_container(name, ["agy", "server", "run", "--help"])
+        agy_mcp = exec_in_container(name, ["agy", "mcp", "list"])
+        assert "homeassistant" in (agy_mcp.stdout + agy_mcp.stderr), f"agy mcp list missing homeassistant: {agy_mcp.stdout}"
+
+        # 6. Verify Pi v1.11.0 reads ~/.pi/agent/mcp.json and lists homeassistant
+        pi_mcp = exec_in_container(name, ["pi", "mcp", "list"])
+        assert "homeassistant" in (pi_mcp.stdout + pi_mcp.stderr), f"pi mcp list missing homeassistant: {pi_mcp.stdout}"
+
+        # 7. Verify gh and ha CLIs exist and run
+        exec_in_container(name, ["gh", "--version"])
+        exec_in_container(name, ["ha", "version"])
+
+        print("[OK] Hardened Docker smoke test passed:")
+        print(f"     PI WEB relative assets verified: {asset_refs}")
         print(json.dumps(status, indent=2))
         return 0
     except Exception:

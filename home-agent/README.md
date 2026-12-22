@@ -1,34 +1,37 @@
 # Home Agent
 
-Run **Google Antigravity (`agy`)** and **Pi Coding Agent (`pi` + `PI WEB`)** directly inside Home Assistant OS to author automations, inspect live entities and Lovelace dashboards, debug integrations, and manage your smart home remotely from any browser or phone.
+Run **Google Antigravity (`agy`)** and **Pi Coding Agent (`pi` + `PI WEB`)** inside Home Assistant OS to author automations, inspect live entities and dashboards, debug integrations, and work remotely from any browser or phone.
 
 ## Highlights
 
-- **Dual AI Harness in One App:** Switch freely between **Google Antigravity (`agy`)** and **Pi Coding Agent (`pi`)** against the same `/homeassistant` workspace and Home Assistant MCP tools.
-- **Remote Multi-Session UIs (No SSH Required):**
-  - **PI WEB over Home Assistant Ingress:** Open **Home Agent** from the HA sidebar (locally or remotely via Nabu Casa, Tailscale, Cloudflare Tunnel, or your reverse proxy) for a full desktop & mobile web workspace with persistent parallel sessions, file browser, diff viewer, and integrated terminal.
-  - **Antigravity Remote Control:** Outbound-only encrypted tunnel to `antigravity.google.com` and **Antigravity Mobile** (iOS/Android) — zero open ports required. Automatically activates once you sign in with `agy login --no-browser`.
-  - **Guaranteed Web Terminal (`ttyd` + `tmux`):** Always reachable under `/terminal/` for sign-in, `agy agentview`, `pi`, `ha`, `ha-ws`, and troubleshooting.
-- **First-Class Gemini Support:**
-  - In **Antigravity (`agy`)**: native **Gemini 4 Neon, Carbon, Hydrogen, and Orchestrator** (plus partner models) on your Google Account.
-  - In **Pi (`pi`)**: **Gemini** via `gemini_api_key` (Google AI Studio) or `/login google-ai-ultra`, plus Anthropic Claude, OpenAI, OpenRouter, and local Ollama/vLLM models.
-- **Secret-Safe Persistent Storage:** Auth tokens and daemon state live in `/data/state/` (automatically backed up by Home Assistant App backups, completely separate from `/homeassistant` so credentials cannot accidentally enter a Git-backed HA config repo). `$SUPERVISOR_TOKEN` is injected at runtime by `ha-mcp-launch` and never written to disk.
+- **Dual AI Harness in One App:** Both **Google Antigravity CLI (`agy`)** and **Pi Coding Agent (`pi`)** share the same `/homeassistant` workspace, live-HA instructions, and `homeassistant` MCP server (`hass-mcp`).
+- **Remote Multi-Session UIs:**
+  - **PI WEB over Home Assistant Ingress (`/pi/`):** Self-hosted multi-session desktop & mobile web UI (`@jmfederico/pi-web`), inheriting your existing Home Assistant remote access (Nabu Casa, Tailscale, Cloudflare Tunnel, etc.). Supports Gemini via `gemini_api_key` or `/login google-ai-ultra`, plus Anthropic, OpenAI, OpenRouter, and local Ollama/vLLM models.
+  - **Antigravity Remote Control (opt-in):** Enable `enable_agy_remote_control: true` in **Configuration** and sign in via `agy login --no-browser` in the Terminal tab to start `agy --remote-control server run` (outbound-only tunnel to `antigravity.google.com` and Antigravity Mobile, zero inbound ports).
+  - **Fallback Web Terminal (`ttyd` + `tmux` at `/terminal/`):** Always running and monitored by `/healthz`.
+- **Hardened Defaults & Secret Hygiene:**
+  - Ingress port `8099` is restricted in nginx strictly to Home Assistant Supervisor (`172.30.32.2`) and loopback (`127.0.0.1` / `::1`) — other Apps on the container network receive `403 Forbidden`.
+  - Antigravity Remote Control is **off by default**, and `agy_default_mode` defaults to **`default`** (interactive confirmation before edits/commands).
+  - Credentials and daemon state live in `/data/state/` (separate from `/homeassistant/`). `$SUPERVISOR_TOKEN` is injected at runtime by `ha-mcp-launch` and never written to disk.
+  - Binary downloads (`node`, `ttyd`, `ha`) are SHA-256 verified, and `pi-coding-agent`, `pi-web`, and `hass-mcp` are pinned to exact versions.
 
 ## Quick Start
 
-1. Add `https://github.com/cmmichael/ha-agent-apps` under **Settings → Apps → Install app → ⋮ → Repositories**.
-2. Install **Home Agent**, optionally add a `gemini_api_key` or adjust options in **Configuration**, and click **Start**.
+1. In Home Assistant, go to **Settings → Apps → Install app → ⋮ → Repositories** and add `https://github.com/cmmichael/ha-agent-apps`.
+2. Install **Home Agent**, review **Configuration**, and click **Start**.
 3. Open **Home Agent** from the sidebar:
-   - **To use Pi + PI WEB:** Open the **PI WEB** tab, add `/homeassistant` as a project (or use the pre-configured workspace), and start chatting. Sign in to providers in Terminal with `pi` → `/login` (e.g. `/login google-ai-ultra`) or configure `gemini_api_key` in App Configuration.
-   - **To use Antigravity (`agy`) + Remote Control:** Open the **Terminal** tab and run:
-     ```bash
-     agy login --no-browser
-     ```
-     Complete the sign-in URL in your browser and paste the code back. Within ~15 seconds, Home Agent automatically starts `agy --remote-control server run` — your Home Assistant host then appears in `antigravity.google.com` and Antigravity Mobile.
+   - **Pi + PI WEB:** Open **PI WEB**, add `/homeassistant`, and start a session. Configure `gemini_api_key` in App Configuration or run `pi` → `/login` in **Terminal**.
+   - **Antigravity (`agy`) + Remote Control:** Set `enable_agy_remote_control: true` in **Configuration**, restart the App, open **Terminal**, and run `agy login --no-browser`. Once signed in, Home Agent starts `agy --remote-control server run` automatically within ~15 seconds.
 
-## Included Home Assistant Tools
+## Included Tools
 
-- **`hass-mcp`** — Automatically registered as `homeassistant` MCP server in both `agy` and `pi`.
-- **`ha-ws`** — Zero-dependency WebSocket CLI for entity/device/area registries, Lovelace dashboards, and Energy preferences (`ha-ws '{"type":"config/entity_registry/list"}'`).
-- **`ha`** — Official Home Assistant Supervisor CLI (`ha core check`, `ha core logs`, `ha apps`).
-- **`ha-git-guard`** — Optional Git pre-commit safety checker that blocks accidental commits of `secrets.yaml`, `.storage/` tokens, and private keys, and validates staged YAML/JSON syntax (`ha-git-guard install /homeassistant`).
+- **`hass-mcp`** — Registered as `homeassistant` in both `agy` (`~/.gemini/config/mcp_config.json`) and `pi` (`~/.pi/agent/mcp.json`).
+- **`ha-ws`** — Zero-dependency WebSocket CLI for Home Assistant Core APIs (entity/device/area registries, Lovelace dashboards, Energy prefs).
+- **`ha`** — Official Home Assistant Supervisor CLI.
+- **`gh`** — GitHub CLI (auth persisted in `/data/state/gh`).
+- **`ha-git-guard`** — Optional Git pre-commit secret & YAML/JSON syntax guard (`ha-git-guard install /homeassistant`; refuses to overwrite an existing `core.hooksPath` unless `--force` is passed).
+
+## Current Verification Status (v0.1.0)
+
+- **Verified in CI (`amd64`):** Home Assistant App linter (`action-addon-linter`), `hadolint`, manifest/translation parity, 20 unit/integration tests, and a live Docker container smoke test verifying the `403` non-Ingress IP firewall, `/healthz`, PI WEB relative asset loading under `/pi/`, `agy` CLI subcommands & MCP registration, `pi mcp list`, `gh`, and `ha`.
+- **Not yet verified in CI:** Live Home Assistant OS Supervisor + AppArmor enforcement (CI runs plain Docker without Supervisor AppArmor) and `aarch64` runtime smoke tests (multi-arch checksums are configured in `Dockerfile` and `build.yaml`, but CI currently builds `amd64`). Note that `agy` self-updates do not persist across container recreates; rebuild/update the App to refresh `agy`.

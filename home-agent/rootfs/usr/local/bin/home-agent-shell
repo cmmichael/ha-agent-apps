@@ -17,19 +17,24 @@ cd "$WORKDIR" 2>/dev/null || cd /homeassistant 2>/dev/null || true
 print_banner() {
     local agy_status="not signed in (run: agy login --no-browser)"
     if command -v agy >/dev/null 2>&1 && agy login --status >/dev/null 2>&1; then
-        agy_status="signed in (Remote Control auto-managed)"
+        agy_status="signed in"
     fi
     printf '\n\033[1;36mHome Agent Terminal\033[0m  (%s)\n' "$(hostname)"
     printf '  Antigravity (agy): %s\n' "$agy_status"
     printf '  Pi Coding Agent:   run \033[1mpi\033[0m  |  Agent View: \033[1magy agentview\033[0m\n'
-    printf '  HA Tools:          \033[1mha\033[0m, \033[1mha-ws\033[0m, \033[1mha-git-guard\033[0m\n\n'
+    printf '  HA Tools:          \033[1mha\033[0m, \033[1mha-ws\033[0m, \033[1mha-git-guard\033[0m, \033[1mgh\033[0m\n\n'
 }
+
+if [[ "${1:-}" == "--inner" ]]; then
+    print_banner
+    exec bash --login
+fi
 
 if [[ "${HOME_AGENT_PERSIST_TMUX:-1}" == "1" ]] && command -v tmux >/dev/null 2>&1 && [[ -z "${TMUX:-}" ]]; then
     if tmux has-session -t home-agent 2>/dev/null; then
         exec tmux attach-session -t home-agent
     fi
-    exec tmux new-session -s home-agent "bash --login"
+    exec tmux new-session -s home-agent "/usr/local/bin/home-agent-shell --inner"
 fi
 
 print_banner

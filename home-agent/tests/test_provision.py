@@ -40,8 +40,8 @@ class TestProvision(unittest.TestCase):
             opts = AppOptions(
                 working_directory=str(workdir),
                 agy_remote_name="my-ha-box",
-                agy_default_mode="auto",
-                agy_default_model="gemini-4-neon",
+                agy_default_mode="default",
+                agy_default_model="Gemini 4 Neon",
                 pi_web_allowed_hosts=("ha.example.com",),
                 gemini_api_key="test-key-123",
                 enable_ha_mcp=True,
@@ -57,8 +57,10 @@ class TestProvision(unittest.TestCase):
             agy_cfg = read_json_safe(paths.gemini_state / "config/config.json")
             self.assertEqual(agy_cfg["userSettings"]["cliRemoteControlHostname"], "my-ha-box")
             agy_settings = read_json_safe(paths.gemini_state / "antigravity-cli/settings.json")
-            self.assertEqual(agy_settings["defaultMode"], "auto")
-            self.assertEqual(agy_settings["model"], "gemini-4-neon")
+            self.assertEqual(agy_settings["$schema"], "https://antigravity.google/schemas/v1/settings.json")
+            self.assertEqual(agy_settings["agentMode"], "")
+            self.assertNotIn("defaultMode", agy_settings)
+            self.assertEqual(agy_settings["model"], "Gemini 4 Neon")
             agy_mcp = read_json_safe(paths.gemini_state / "config/mcp_config.json")
             self.assertEqual(agy_mcp["mcpServers"]["homeassistant"]["command"], "/usr/local/bin/ha-mcp-launch")
             self.assertFalse(agy_mcp["mcpServers"]["homeassistant"]["disabled"])
@@ -75,6 +77,14 @@ class TestProvision(unittest.TestCase):
             self.assertEqual(secrets_file.stat().st_mode & 0o777, 0o600)
             self.assertIn("GEMINI_API_KEY", secrets_file.read_text(encoding="utf-8"))
 
+    def test_agy_non_default_mode_written_verbatim(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = self._make_paths(tmp)
+            setup_persistent_links(paths)
+            configure_antigravity(AppOptions(agy_default_mode="accept-edits"), paths)
+            agy_settings = read_json_safe(paths.gemini_state / "antigravity-cli/settings.json")
+            self.assertEqual(agy_settings["agentMode"], "accept-edits")
+
     def test_instructions_preserve_user_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             paths = self._make_paths(tmp)
@@ -90,19 +100,23 @@ class TestProvision(unittest.TestCase):
             self.assertIn("never touch bedroom lights", (paths.gemini_state / "GEMINI.md").read_text(encoding="utf-8"))
             self.assertIn("never touch bedroom lights", (paths.pi_state / "agent/AGENTS.md").read_text(encoding="utf-8"))
 
-    def test_nginx_config_renders_routes(self) -> None:
+    def test_nginx_config_restricts_ingress_ip_and_renders_routes(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             paths = self._make_paths(tmp)
             paths.run_dir.mkdir(parents=True)
             opts = AppOptions(default_ui="switcher", enable_pi_web=True, enable_agy_hub=True)
             conf_path = render_nginx_config(opts, paths)
             text = conf_path.read_text(encoding="utf-8")
+            self.assertIn("allow 172.30.32.2;", text)
+            self.assertIn("allow 127.0.0.1;", text)
+            self.assertIn("deny all;", text)
+            self.assertIn("proxy_pass http://127.0.0.1:8098/healthz;", text)
+            self.assertIn("location = /agy-hub-launch", text)
             self.assertIn("location ^~ /pi/", text)
             self.assertIn("proxy_set_header Host $http_host;", text)
             self.assertIn("proxy_set_header Origin $http_origin;", text)
             self.assertIn("location ^~ /terminal/", text)
             self.assertIn("location ^~ /agy-hub/", text)
-            self.assertIn("location = /healthz", text)
 
 
 if __name__ == "__main__":

@@ -464,8 +464,8 @@
         document.getElementById("workdir-status").textContent = data.working_directory || "/homeassistant";
 
         const hubBtn = document.getElementById("btn-open-hub");
-        if (agy.hub_enabled && agy.hub_path) {
-          hubBtn.href = agy.hub_path;
+        if (agy.hub_enabled && agy.hub_ready) {
+          hubBtn.href = "agy-hub-launch";
           hubBtn.style.display = "inline-flex";
         } else {
           hubBtn.style.display = "none";

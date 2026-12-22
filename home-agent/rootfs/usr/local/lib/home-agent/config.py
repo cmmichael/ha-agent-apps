@@ -21,10 +21,10 @@ class AppOptions:
     working_directory: str = "/homeassistant"
     enable_pi_web: bool = True
     pi_web_allowed_hosts: tuple[str, ...] = ()
-    enable_agy_remote_control: bool = True
+    enable_agy_remote_control: bool = False
     agy_remote_name: str = ""
     enable_agy_hub: bool = False
-    agy_default_mode: str = "accept-edits"
+    agy_default_mode: str = "default"
     agy_default_model: str = ""
     gemini_api_key: str = ""
     enable_ha_mcp: bool = True
@@ -111,9 +111,9 @@ def load_options(path: pathlib.Path = DEFAULT_OPTIONS_PATH) -> AppOptions:
 
     working_directory = str(raw.get("working_directory") or "/homeassistant").strip() or "/homeassistant"
 
-    agy_mode = str(raw.get("agy_default_mode") or "accept-edits").strip()
+    agy_mode = str(raw.get("agy_default_mode") or "default").strip()
     if agy_mode not in VALID_AGY_MODES:
-        agy_mode = "accept-edits"
+        agy_mode = "default"
 
     theme = str(raw.get("terminal_theme") or "dark").strip()
     if theme not in VALID_THEMES:
@@ -124,7 +124,7 @@ def load_options(path: pathlib.Path = DEFAULT_OPTIONS_PATH) -> AppOptions:
         working_directory=working_directory,
         enable_pi_web=_as_bool(raw.get("enable_pi_web"), True),
         pi_web_allowed_hosts=_as_str_tuple(raw.get("pi_web_allowed_hosts")),
-        enable_agy_remote_control=_as_bool(raw.get("enable_agy_remote_control"), True),
+        enable_agy_remote_control=_as_bool(raw.get("enable_agy_remote_control"), False),
         agy_remote_name=str(raw.get("agy_remote_name") or "").strip(),
         enable_agy_hub=_as_bool(raw.get("enable_agy_hub"), False),
         agy_default_mode=agy_mode,
