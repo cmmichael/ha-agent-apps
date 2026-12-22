@@ -11,11 +11,11 @@ manifest-check:
 	$(PYTHON) scripts/check_app_manifests.py home-agent playwright-browser
 
 shell-check:
-	@for f in home-agent/rootfs/usr/local/bin/ha-mcp-launch home-agent/rootfs/usr/local/bin/ha-playwright-mcp-launch home-agent/rootfs/usr/local/bin/home-agent-shell; do \
+	@for f in home-agent/rootfs/usr/local/bin/ha-agy-setup home-agent/rootfs/usr/local/bin/ha-mcp-launch home-agent/rootfs/usr/local/bin/ha-playwright-mcp-launch home-agent/rootfs/usr/local/bin/home-agent-shell; do \
 		bash -n "$$f"; \
 	done
 	@if command -v shellcheck >/dev/null 2>&1; then \
-		shellcheck home-agent/rootfs/usr/local/bin/ha-mcp-launch home-agent/rootfs/usr/local/bin/ha-playwright-mcp-launch home-agent/rootfs/usr/local/bin/home-agent-shell; \
+		shellcheck home-agent/rootfs/usr/local/bin/ha-agy-setup home-agent/rootfs/usr/local/bin/ha-mcp-launch home-agent/rootfs/usr/local/bin/ha-playwright-mcp-launch home-agent/rootfs/usr/local/bin/home-agent-shell; \
 	fi
 
 hygiene-check:

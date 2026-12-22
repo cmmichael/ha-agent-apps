@@ -16,7 +16,7 @@ import time
 from typing import Any, Callable
 
 from browser_discovery import probe_browser_status
-from config import AppOptions
+from config import AppOptions, read_json_safe, write_json_atomic
 from provision import RuntimePaths
 
 LOG = logging.getLogger("home-agent.supervisor")
@@ -251,8 +251,11 @@ class HomeAgentSupervisor:
 
         self.agy_signed_in = False
         self.agy_last_auth_check = 0.0
+        self._agy_fast_poll_until = 0.0
         self.agy_hub_ready = False
         self._agy_hub_token = ""
+        self._agy_rc_state_file = paths.state_dir / "agy-remote-control.json"
+        self.agy_remote_enabled = self._load_agy_remote_enabled()
         self.browser_status: dict[str, Any] = {
             "state": "unknown",
             "slug": None,
@@ -269,6 +272,136 @@ class HomeAgentSupervisor:
         self.agy_rc_proc: ManagedProcess | None = None
         self.agy_hub_proc: ManagedProcess | None = None
         self._http_server: http.server.ThreadingHTTPServer | None = None
+
+    def _load_agy_remote_enabled(self) -> bool:
+        if self.options.enable_agy_remote_control:
+            return True
+        saved = read_json_safe(self._agy_rc_state_file, default={})
+        if isinstance(saved, dict) and isinstance(saved.get("enabled"), bool):
+            return bool(saved["enabled"])
+        return False
+
+    def _ensure_agy_rc_proc(self) -> ManagedProcess:
+        if self.agy_rc_proc is None:
+            self.agy_rc_proc = ManagedProcess(
+                "agy-remote-control",
+                ["agy", "--remote-control", "server", "run"],
+                cwd=self.options.working_directory,
+                env=self.base_env,
+            )
+        return self.agy_rc_proc
+
+    def set_agy_remote_enabled(self, enabled: bool) -> dict[str, Any]:
+        """Enable or disable Antigravity Remote Control at runtime and persist across restarts."""
+        try:
+            write_json_atomic(self._agy_rc_state_file, {"enabled": bool(enabled)}, mode=0o600)
+        except OSError as exc:
+            LOG.warning("Could not persist agy-remote-control state: %s", exc)
+
+        signed_in = check_agy_signed_in(self.base_env)
+        now = time.monotonic()
+        with self.lock:
+            self.agy_remote_enabled = bool(enabled)
+            self.agy_signed_in = signed_in
+            self.agy_last_auth_check = now
+            if enabled:
+                self._agy_fast_poll_until = max(self._agy_fast_poll_until, now + 300.0)
+                proc = self._ensure_agy_rc_proc()
+                proc.tripped = False
+                proc.fast_fails = 0
+                proc.next_start_at = 0.0
+                if signed_in:
+                    proc.tick(now)
+            elif self.agy_rc_proc is not None:
+                self.agy_rc_proc.stop()
+        return self.status_snapshot()
+
+    def trigger_agy_setup(self, *, force_login: bool = False) -> dict[str, Any]:
+        """One-click Antigravity setup: opt in to Remote Control and launch sticky tmux login if needed."""
+        signed_in = check_agy_signed_in(self.base_env)
+        now = time.monotonic()
+        try:
+            write_json_atomic(self._agy_rc_state_file, {"enabled": True}, mode=0o600)
+        except OSError as exc:
+            LOG.warning("Could not persist agy-remote-control state: %s", exc)
+
+        with self.lock:
+            self.agy_remote_enabled = True
+            self.agy_signed_in = signed_in
+            self.agy_last_auth_check = now
+            self._agy_fast_poll_until = now + 300.0
+            proc = self._ensure_agy_rc_proc()
+            proc.tripped = False
+            proc.fast_fails = 0
+            proc.next_start_at = 0.0
+
+        if signed_in and not force_login:
+            proc.tick(now)
+            return {
+                "ok": True,
+                "already_signed_in": True,
+                "terminal_started": False,
+                "status": self.status_snapshot(),
+            }
+
+        terminal_started = self._launch_sticky_agy_setup_tmux()
+        return {
+            "ok": True,
+            "already_signed_in": signed_in,
+            "terminal_started": terminal_started,
+            "status": self.status_snapshot(),
+        }
+
+    def _launch_sticky_agy_setup_tmux(self) -> bool:
+        """Start or focus a sticky tmux window running /usr/local/bin/ha-agy-setup."""
+        setup_cmd = "/usr/local/bin/ha-agy-setup"
+        workdir = self.options.working_directory
+        try:
+            has = subprocess.run(
+                ["tmux", "has-session", "-t", "home-agent"],
+                env=self.base_env,
+                capture_output=True,
+                timeout=5.0,
+                check=False,
+            )
+            if has.returncode != 0:
+                res = subprocess.run(
+                    ["tmux", "new-session", "-d", "-s", "home-agent", "-n", "agy-setup", "-c", workdir, setup_cmd],
+                    env=self.base_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=5.0,
+                    check=False,
+                )
+                return res.returncode == 0
+
+            # Replace any stale agy-setup window cleanly so a fresh login prompt starts right away
+            subprocess.run(
+                ["tmux", "kill-window", "-t", "home-agent:agy-setup"],
+                env=self.base_env,
+                capture_output=True,
+                timeout=5.0,
+                check=False,
+            )
+            res = subprocess.run(
+                ["tmux", "new-window", "-t", "home-agent", "-n", "agy-setup", "-c", workdir, setup_cmd],
+                env=self.base_env,
+                capture_output=True,
+                text=True,
+                timeout=5.0,
+                check=False,
+            )
+            subprocess.run(
+                ["tmux", "select-window", "-t", "home-agent:agy-setup"],
+                env=self.base_env,
+                capture_output=True,
+                timeout=5.0,
+                check=False,
+            )
+            return res.returncode == 0
+        except Exception as exc:
+            LOG.warning("Failed to start sticky tmux agy-setup window: %s", exc)
+            return False
 
     def _read_app_version(self) -> str:
         ver_file = pathlib.Path("/etc/home-agent-version")
@@ -359,13 +492,8 @@ class HomeAgentSupervisor:
             )
         )
 
-        if self.options.enable_agy_remote_control:
-            self.agy_rc_proc = ManagedProcess(
-                "agy-remote-control",
-                ["agy", "--remote-control", "server", "run"],
-                cwd=workdir,
-                env=self.base_env,
-            )
+        if self.agy_remote_enabled:
+            self._ensure_agy_rc_proc()
 
         if self.options.enable_agy_hub:
             self.agy_hub_proc = ManagedProcess(
@@ -389,7 +517,7 @@ class HomeAgentSupervisor:
         with self.lock:
             svc_map = {svc.name: svc.state() for svc in self.services}
             rc_state = "disabled"
-            if self.options.enable_agy_remote_control:
+            if self.agy_remote_enabled:
                 if not self.agy_signed_in:
                     rc_state = "awaiting_login"
                 elif self.agy_rc_proc is not None:
@@ -417,7 +545,7 @@ class HomeAgentSupervisor:
                     },
                     "antigravity": {
                         "signed_in": self.agy_signed_in,
-                        "remote_control_enabled": self.options.enable_agy_remote_control,
+                        "remote_control_enabled": self.agy_remote_enabled,
                         "remote_control_state": rc_state,
                         "remote_url": "https://antigravity.google.com",
                         "hub_enabled": self.options.enable_agy_hub,
@@ -438,6 +566,15 @@ class HomeAgentSupervisor:
         supervisor = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
+            def _send_json(self, status: int, payload: Any) -> None:
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(status)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.send_header("Cache-Control", "no-store")
+                self.end_headers()
+                self.wfile.write(body)
+
             def do_GET(self) -> None:  # noqa: N802
                 path = self.path.split("?", 1)[0]
                 if path == "/healthz":
@@ -452,13 +589,7 @@ class HomeAgentSupervisor:
                     return
 
                 if path == "/api/status":
-                    body = json.dumps(supervisor.status_snapshot()).encode("utf-8")
-                    self.send_response(200)
-                    self.send_header("Content-Type", "application/json")
-                    self.send_header("Content-Length", str(len(body)))
-                    self.send_header("Cache-Control", "no-store")
-                    self.end_headers()
-                    self.wfile.write(body)
+                    self._send_json(200, supervisor.status_snapshot())
                     return
 
                 if path == "/api/hub-redirect":
@@ -477,6 +608,32 @@ class HomeAgentSupervisor:
                 self.send_response(404)
                 self.end_headers()
 
+            def do_POST(self) -> None:  # noqa: N802
+                path = self.path.split("?", 1)[0]
+                clen = int(self.headers.get("Content-Length", "0") or "0")
+                raw = self.rfile.read(min(clen, 16384)) if clen > 0 else b""
+                try:
+                    data = json.loads(raw.decode("utf-8")) if raw else {}
+                    if not isinstance(data, dict):
+                        data = {}
+                except Exception:
+                    data = {}
+
+                if path == "/api/agy/setup":
+                    force_login = bool(data.get("force_login", False))
+                    result = supervisor.trigger_agy_setup(force_login=force_login)
+                    self._send_json(200, result)
+                    return
+
+                if path == "/api/agy/remote-control":
+                    enabled = bool(data.get("enabled", True))
+                    snap = supervisor.set_agy_remote_enabled(enabled)
+                    self._send_json(200, {"ok": True, "status": snap})
+                    return
+
+                self.send_response(404)
+                self.end_headers()
+
             def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
                 return
 
@@ -489,27 +646,29 @@ class HomeAgentSupervisor:
         if self.agy_hub_proc is not None:
             self.agy_hub_proc.tick(now)
 
-        check_interval = 60.0 if self.agy_signed_in else 15.0
+        fast_poll = now < self._agy_fast_poll_until and not self.agy_signed_in
+        check_interval = 2.0 if fast_poll else (60.0 if self.agy_signed_in else 15.0)
         if now - self.agy_last_auth_check >= check_interval:
             signed_in = check_agy_signed_in(self.base_env)
             with self.lock:
                 prev = self.agy_signed_in
                 self.agy_signed_in = signed_in
                 self.agy_last_auth_check = now
-            if self.options.enable_agy_remote_control:
+                remote_enabled = self.agy_remote_enabled
+            if remote_enabled:
                 if signed_in and not prev:
                     LOG.info("Antigravity CLI authentication detected; starting Remote Control server")
-                    if self.agy_rc_proc is not None:
-                        self.agy_rc_proc.tripped = False
-                        self.agy_rc_proc.fast_fails = 0
-                        self.agy_rc_proc.next_start_at = 0.0
+                    proc = self._ensure_agy_rc_proc()
+                    proc.tripped = False
+                    proc.fast_fails = 0
+                    proc.next_start_at = 0.0
                 elif not signed_in and prev:
                     LOG.warning("Antigravity CLI credentials no longer valid; pausing Remote Control server")
                     if self.agy_rc_proc is not None:
                         self.agy_rc_proc.stop()
 
-        if self.options.enable_agy_remote_control and self.agy_signed_in and self.agy_rc_proc is not None:
-            self.agy_rc_proc.tick(now)
+        if self.agy_remote_enabled and self.agy_signed_in:
+            self._ensure_agy_rc_proc().tick(now)
 
     def _tick_browser(self, now: float) -> None:
         if now - self.browser_last_check < 30.0:

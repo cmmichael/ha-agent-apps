@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+# One-click interactive Google Antigravity sign-in & Remote Control bootstrapper.
+# Designed to run inside a sticky tmux window embedded in Home Agent's UI.
+set -u
+
+if [[ -f /run/home-agent/shell.env ]]; then
+    # shellcheck disable=SC1091
+    source /run/home-agent/shell.env
+fi
+if [[ -f /run/home-agent/secrets.env ]]; then
+    # shellcheck disable=SC1091
+    source /run/home-agent/secrets.env
+fi
+
+WORKDIR="${HOME_AGENT_WORKDIR:-/homeassistant}"
+cd "$WORKDIR" 2>/dev/null || cd /homeassistant 2>/dev/null || true
+
+printf '\033[1;36m=== Home Agent: Antigravity One-Click Setup ===\033[0m\n\n'
+
+if ! command -v agy >/dev/null 2>&1; then
+    printf '\033[1;31mError:\033[0m agy CLI is not available in PATH.\n'
+    exec bash --login
+fi
+
+if agy login --status >/dev/null 2>&1; then
+    printf '\033[1;32m✓ Already signed in to Google Antigravity.\033[0m\n'
+else
+    printf 'Starting headless Google sign-in (\033[1magy login --no-browser\033[0m)...\n'
+    printf 'Open the link below in your browser, sign in, and paste the code here:\n\n'
+    if ! agy login --no-browser; then
+        printf '\n\033[1;33mSign-in did not complete.\033[0m Run \033[1mha-agy-setup\033[0m to retry.\n\n'
+        exec bash --login
+    fi
+fi
+
+printf '\n\033[1;32m✓ Google sign-in verified!\033[0m Starting Antigravity Remote Control in the background...\n'
+curl -sf -X POST "http://127.0.0.1:8098/api/agy/remote-control" \
+    -H "Content-Type: application/json" \
+    -d '{"enabled":true}' >/dev/null 2>&1 || true
+
+printf 'You can now close/hide this terminal — Remote Control stays running in the background.\n'
+printf 'Connect from \033[1;36mhttps://antigravity.google.com\033[0m or \033[1;36mAntigravity Mobile\033[0m.\n\n'
+
+# Keep the sticky tmux session usable as a normal shell in the background
+exec bash --login

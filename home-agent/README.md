@@ -19,10 +19,14 @@ Run **Google Antigravity (`agy`)** and **Pi Coding Agent (`pi` + `PI WEB`)** ins
 ## Quick Start
 
 1. In Home Assistant, go to **Settings → Apps → Install app → ⋮ → Repositories** and add `https://github.com/cmmichael/ha-agent-apps`.
-2. Install **Home Agent**, review **Configuration**, and click **Start**.
-3. Open **Home Agent** from the sidebar:
-   - **Pi + PI WEB:** Open **PI WEB**, add `/homeassistant`, and start a session. Configure `gemini_api_key` in App Configuration or run `pi` → `/login` in **Terminal**.
-   - **Antigravity (`agy`) + Remote Control:** Set `enable_agy_remote_control: true` in **Configuration**, restart the App, open **Terminal**, and run `agy login --no-browser`. Once signed in, Home Agent starts `agy --remote-control server run` automatically within ~15 seconds.
+2. Install **Home Agent**, then on its **Info** page enable:
+   - **Start on boot**
+   - **Watchdog**
+   - **Auto update**
+   - **Show in sidebar**
+3. Click **Start**, then open **Home Agent** from the sidebar:
+   - **Antigravity (Primary — one click):** Click **Sign in & Start Antigravity**. An embedded sticky `tmux` terminal opens automatically running `agy login --no-browser`; once sign-in finishes, Home Agent starts `agy --remote-control server run` and moves the terminal to the background automatically.
+   - **PI WEB (Secondary):** Switch to the **PI WEB** tab, add `/homeassistant`, and start a session (configure `gemini_api_key` in App Configuration or run `pi` → `/login` in **Terminal**).
 
 ## Included Tools
 

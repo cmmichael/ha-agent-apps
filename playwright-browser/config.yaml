@@ -1,6 +1,6 @@
 name: Playwright Browser
 description: Headless Chromium with software WebGL (SwiftShader/ANGLE) exposing Chrome DevTools Protocol (CDP) strictly on the internal Home Assistant App network
-version: "0.1.0"
+version: "0.1.1"
 slug: playwright-browser
 url: https://github.com/cmmichael/ha-agent-apps
 arch:

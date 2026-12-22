@@ -147,6 +147,7 @@ COPY rootfs/ /
 RUN chmod 0755 \
         /usr/local/bin/home-agent-init \
         /usr/local/bin/home-agent-shell \
+        /usr/local/bin/ha-agy-setup \
         /usr/local/bin/ha-mcp-launch \
         /usr/local/bin/ha-playwright-mcp-launch \
         /usr/local/bin/ha-ws \

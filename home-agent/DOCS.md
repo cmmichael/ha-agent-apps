@@ -1,28 +1,41 @@
 # Home Agent Documentation
 
-See [README.md](README.md) for architecture overview and verification status.
+## 1. Recommended App Controls
 
-## First-Time Sign-In
+On the **Home Agent** info page (**Settings → Apps → Home Agent**), enable these toggles under **Controls** before clicking **Start**:
 
-### Antigravity (`agy`)
-1. Open the **Terminal** tab in Home Agent and run:
-   ```bash
-   agy login --no-browser
-   ```
-2. Complete sign-in in your browser and paste the authorization code back into the terminal.
-3. To enable remote access via `antigravity.google.com` and Antigravity Mobile, set `enable_agy_remote_control: true` in the **Configuration** tab and restart Home Agent.
+- **Start on boot** — Automatically start Home Agent whenever Home Assistant boots.
+- **Watchdog** — Automatically restart Home Agent if it crashes.
+- **Auto update** — Automatically install new Home Agent releases when available.
+- **Show in sidebar** — Pin **Home Agent** to your Home Assistant sidebar for one-click access.
 
-### Pi Coding Agent (`pi` + `PI WEB`)
-- **API Key (Gemini):** Set `gemini_api_key` in the Home Agent **Configuration** tab and restart.
-- **OAuth / Subscription (e.g. Google AI Ultra, Anthropic, OpenAI):** Open the **Terminal** tab, run `pi`, and type `/login` to connect your provider.
+## 2. One-Click Antigravity Setup (Primary)
 
-## Customizing Agent Instructions
+1. Open **Home Agent** from the Home Assistant sidebar — the **Antigravity** tab opens first.
+2. Click **Sign in & Start Antigravity**.
+3. An embedded terminal opens automatically running `agy login --no-browser` inside a sticky `tmux` session. Open the sign-in link in your browser, approve your Google Account, and paste the code into the terminal.
+4. Once sign-in succeeds, Home Agent automatically starts `agy --remote-control server run` and moves the setup terminal into the background. Click **Open Antigravity Web ↗** (`https://antigravity.google.com`) or connect from **Antigravity Mobile** (iOS & Android).
 
-Home Agent writes `/homeassistant/.home-agent/AGENTS.md` on every start with live Home Assistant guidelines, and creates `/homeassistant/.home-agent/AGENTS.user.md` once (never overwritten). Add house-specific conventions and guardrails to `AGENTS.user.md`.
+You can pause or re-enable Remote Control at any time from the Antigravity tab without editing YAML or restarting the App.
+
+## 3. PI WEB (Secondary Workspace)
+
+Switch to the **PI WEB** tab whenever you prefer a self-hosted multi-session web UI served directly through Home Assistant Ingress:
+
+- **Gemini API Key:** Set `gemini_api_key` in the **Configuration** tab and restart Home Agent.
+- **OAuth / Subscription (Google AI Ultra, Anthropic, OpenAI, etc.):** Open the **Terminal** tab, run `pi`, and type `/login`.
+
+## 4. Optional Companion App: Playwright Browser
+
+For headless dashboard/page screenshots, WebGL checks, and layout audits via `ha-browser`, install **Playwright Browser** from the same **HA Agent Apps** repository. Leave it on **manual boot** — Home Agent discovers and starts it automatically on demand.
+
+## 5. Customizing Agent Instructions
+
+Home Agent writes `/homeassistant/.home-agent/AGENTS.md` on every start with live Home Assistant guidelines (including the `first-run` onboarding skill and public PR hygiene rules), and creates `/homeassistant/.home-agent/AGENTS.user.md` once (never overwritten). Add house-specific conventions and guardrails to `AGENTS.user.md`.
 
 ## Security Notes
 
 - Ingress port `8099` only accepts connections from Home Assistant Supervisor (`172.30.32.2`) and container loopback (`127.0.0.1` / `::1`).
-- Home Agent has read/write access to `/homeassistant` and Supervisor Manager API access so your agents can validate configs, reload domains, and inspect logs.
+- Antigravity Remote Control stays disabled until you explicitly click **Sign in & Start Antigravity** (or set `enable_agy_remote_control: true`), and `agy_default_mode` defaults to `default` (interactive confirmation).
 - Persistent credentials live under `/data/state/` rather than `/homeassistant/`, keeping them out of Git repositories in `/homeassistant/`.
-- `ha-git-guard install` will refuse to overwrite an existing `core.hooksPath` in `/homeassistant` unless `--force` is passed (important if you already use another App's Git hook).
+- `ha-git-guard install` refuses to overwrite an existing `core.hooksPath` in `/homeassistant` unless `--force` is passed.

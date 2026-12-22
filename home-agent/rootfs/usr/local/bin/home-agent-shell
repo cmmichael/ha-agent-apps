@@ -30,11 +30,16 @@ if [[ "${1:-}" == "--inner" ]]; then
     exec bash --login
 fi
 
-if [[ "${HOME_AGENT_PERSIST_TMUX:-1}" == "1" ]] && command -v tmux >/dev/null 2>&1 && [[ -z "${TMUX:-}" ]]; then
-    if tmux has-session -t home-agent 2>/dev/null; then
+if command -v tmux >/dev/null 2>&1 && [[ -z "${TMUX:-}" ]]; then
+    if tmux list-windows -t home-agent -F '#{window_name}' 2>/dev/null | grep -qx 'agy-setup'; then
         exec tmux attach-session -t home-agent
     fi
-    exec tmux new-session -s home-agent "/usr/local/bin/home-agent-shell --inner"
+    if [[ "${HOME_AGENT_PERSIST_TMUX:-1}" == "1" ]]; then
+        if tmux has-session -t home-agent 2>/dev/null; then
+            exec tmux attach-session -t home-agent
+        fi
+        exec tmux new-session -s home-agent "/usr/local/bin/home-agent-shell --inner"
+    fi
 fi
 
 print_banner

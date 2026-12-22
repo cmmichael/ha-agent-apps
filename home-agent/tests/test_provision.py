@@ -142,6 +142,7 @@ class TestProvision(unittest.TestCase):
             self.assertIn("allow 127.0.0.1;", text)
             self.assertIn("deny all;", text)
             self.assertIn("proxy_pass http://127.0.0.1:8098/healthz;", text)
+            self.assertIn("location ^~ /api/agy/", text)
             self.assertIn("location = /agy-hub-launch", text)
             self.assertIn("location ^~ /pi/", text)
             self.assertIn("proxy_set_header Host $http_host;", text)

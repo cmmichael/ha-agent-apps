@@ -201,6 +201,33 @@ def main(argv: list[str]) -> int:
         assert fr_hook_after == {}, fr_hook_after
         exec_in_container(name, ["ha-first-run", "reset"])
 
+        # 10. Verify one-click POST /api/agy/setup starts sticky tmux agy-setup window under AppArmor
+        setup_raw = exec_in_container(
+            name,
+            [
+                "curl", "-sf", "-X", "POST",
+                "-H", "Content-Type: application/json",
+                "-d", "{}",
+                "http://127.0.0.1:8099/api/agy/setup",
+            ],
+        ).stdout
+        setup_resp = json.loads(setup_raw)
+        assert setup_resp["ok"] is True and setup_resp["terminal_started"] is True, setup_resp
+        assert setup_resp["status"]["harnesses"]["antigravity"]["remote_control_enabled"] is True, setup_resp
+        tmux_wins = exec_in_container(name, ["tmux", "list-windows", "-t", "home-agent", "-F", "#{window_name}"]).stdout
+        assert "agy-setup" in tmux_wins.splitlines(), f"Missing sticky agy-setup tmux window: {tmux_wins!r}"
+        pause_raw = exec_in_container(
+            name,
+            [
+                "curl", "-sf", "-X", "POST",
+                "-H", "Content-Type: application/json",
+                "-d", '{"enabled":false}',
+                "http://127.0.0.1:8099/api/agy/remote-control",
+            ],
+        ).stdout
+        pause_resp = json.loads(pause_raw)
+        assert pause_resp["status"]["harnesses"]["antigravity"]["remote_control_enabled"] is False, pause_resp
+
         print("[OK] Hardened Docker smoke test passed:")
         if args.apparmor:
             print(f"     AppArmor enforced: {args.apparmor} (enforce)")

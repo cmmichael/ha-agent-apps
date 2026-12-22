@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.1.1
+
+- Hardcoded the immutable multi-arch OCI manifest-index digest for `mcr.microsoft.com/playwright:v1.66.1-noble` directly in `Dockerfile` and removed `build.yaml` so Home Assistant Supervisor's `RE_DOCKER_IMAGE_BUILD` validation cannot fall back to Alpine.
+- Added transparent 256×256 App icon & logo (`icon.png` / `logo.png`).
+
 ## 0.1.0
 
 - Initial release of the clean-room **Playwright Browser** companion App.

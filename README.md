@@ -18,8 +18,9 @@ Home Assistant **Apps** (formerly Add-ons) for running **Google Antigravity (`ag
 Or manually in Home Assistant:
 1. Open **Settings → Apps → Install app → ⋮ → Repositories**.
 2. Add `https://github.com/cmmichael/ha-agent-apps`.
-3. Install **Home Agent**, review the **Configuration** tab, and click **Start**.
-4. *(Optional, for visual dashboard/page verification)* Install **Playwright Browser** — leave it on manual boot and Home Agent will discover and start it on demand whenever `ha-browser` runs.
+3. Install **Home Agent**, enable **Start on boot**, **Watchdog**, **Auto update**, and **Show in sidebar**, then click **Start**.
+4. Open **Home Agent** from the sidebar and click **Sign in & Start Antigravity** for one-click headless login and Remote Control setup (or switch to the **PI WEB** tab for the self-hosted secondary UI).
+5. *(Optional, for visual dashboard/page verification)* Install **Playwright Browser** — leave it on manual boot and Home Agent will discover and start it on demand whenever `ha-browser` runs.
 
 ## Why Both `agy` and `pi` in One App?
 

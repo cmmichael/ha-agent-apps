@@ -467,6 +467,13 @@ http {{
             add_header Cache-Control "no-store";
         }}
 
+        location ^~ /api/agy/ {{
+            proxy_pass http://127.0.0.1:8098/api/agy/;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            add_header Cache-Control "no-store";
+        }}
+
         location = /agy-hub-launch {{
             proxy_pass http://127.0.0.1:8098/api/hub-redirect;
             proxy_http_version 1.1;

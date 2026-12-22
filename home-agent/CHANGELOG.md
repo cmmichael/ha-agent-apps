@@ -1,5 +1,15 @@
 # Changelog
 
+## [0.1.1] - 2026-12-22
+
+### Added
+- **One-click Antigravity setup & primary UI:** Made **Antigravity** the primary default tab (with **PI WEB** as the secondary workspace) and replaced manual setup instructions with a one-click **Sign in & Start Antigravity** button that launches `agy login --no-browser` inside an embedded sticky `tmux` terminal, enables Remote Control on opt-in, and automatically moves the terminal to the background once connected.
+- **Transparent 256×256 App icon & logo** (`icon.png` / `logo.png`) for light and dark Home Assistant themes.
+- **Headless browser tooling (`ha-browser`):** Call-time Supervisor discovery & on-demand startup for companion **Playwright Browser**, temporary browser-only no-cache static server, read-only-by-default server-side token-injecting Home Assistant HTTP/WebSocket relay (split Core frontend + Supervisor API), full subresource + WebSocket host allowlist, visual PNG diffing, deterministic time/animation freeze, layout checks, and optional pinned `@playwright/mcp@0.0.88` (off by default).
+- **Portable `first-run` onboarding skill (`ha-first-run`):** Installed for `agy`, `pi`, and `~/.agents/skills/` with `SessionStart` / `before_agent_start` init hooks for self + Home Assistant diagnostics, remote setup guidance, and initial suggestions.
+- **Public PR hygiene guards (`ha-public-hygiene`):** Fail-closed `agy` `PreToolUse` and `pi` `tool_call` hooks blocking PII, secrets, and originating-instance references on outbound `git` / `gh` commands.
+- Documented recommended Home Assistant App Controls (**Start on boot**, **Watchdog**, **Auto update**, **Show in sidebar**) in `DOCS.md` and `README.md`.
+
 ## [0.1.0] - 2026-12-21
 
 ### Added

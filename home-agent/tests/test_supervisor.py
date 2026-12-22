@@ -98,6 +98,39 @@ class TestSupervisor(unittest.TestCase):
             self.assertTrue(snap["gemini_api_key_configured"])
             self.assertNotIn("AIzaSySecretKey", str(snap))
 
+    def test_one_click_agy_setup_persists_opt_in_and_can_pause(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = RuntimePaths(
+                home_dir=pathlib.Path(tmp) / "root",
+                data_dir=pathlib.Path(tmp) / "data",
+                run_dir=pathlib.Path(tmp) / "run",
+            )
+            sup = HomeAgentSupervisor(AppOptions(enable_agy_remote_control=False), paths, pathlib.Path(tmp) / "nginx.conf")
+            self.assertFalse(sup.status_snapshot()["harnesses"]["antigravity"]["remote_control_enabled"])
+
+            with mock.patch("supervisor.check_agy_signed_in", return_value=False), mock.patch.object(
+                sup, "_launch_sticky_agy_setup_tmux", return_value=True
+            ) as mock_tmux:
+                res = sup.trigger_agy_setup()
+
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["terminal_started"])
+            mock_tmux.assert_called_once()
+            self.assertTrue(res["status"]["harnesses"]["antigravity"]["remote_control_enabled"])
+            self.assertEqual(res["status"]["harnesses"]["antigravity"]["remote_control_state"], "awaiting_login")
+
+            # Persisted across supervisor re-instantiation
+            sup2 = HomeAgentSupervisor(AppOptions(enable_agy_remote_control=False), paths, pathlib.Path(tmp) / "nginx.conf")
+            self.assertTrue(sup2.agy_remote_enabled)
+
+            # Pausing disables Remote Control and persists disabled state
+            with mock.patch("supervisor.check_agy_signed_in", return_value=False):
+                paused = sup2.set_agy_remote_enabled(False)
+            self.assertFalse(paused["harnesses"]["antigravity"]["remote_control_enabled"])
+            self.assertEqual(paused["harnesses"]["antigravity"]["remote_control_state"], "disabled")
+
 
 if __name__ == "__main__":
     unittest.main()
