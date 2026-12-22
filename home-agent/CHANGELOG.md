@@ -1,5 +1,11 @@
 # Changelog
 
+## [0.1.2] - 2026-12-22
+
+### Changed
+- **Refreshed Home Agent UI:** Added the **Home Agent** logo in the header and favicon, replaced the signed-out state with a focused hero screen featuring an animated **Google Antigravity** logo and large **Sign in to Antigravity** CTA button, and polished dark, light, and mobile layouts.
+- **Signed-in identity, live stats & Sign out:** Added `POST /api/agy/logout` (`agy logout`), parsed the signed-in account from `agy login --status`, and surfaced directly available live stats (**Open Conversations**, waiting count, **Saved Threads**, **Active Turns**, and **Remote Uptime**) along with a two-click **Sign out** control.
+
 ## [0.1.1] - 2026-12-22
 
 ### Added

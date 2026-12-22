@@ -4,32 +4,78 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Home Agent</title>
+  <meta name="description" content="Home Agent AI workbench for Home Assistant — Google Antigravity Remote Control, PI WEB, and persistent terminal." />
+  <link rel="icon" type="image/png" href="assets/home-agent-logo.png" />
   <style>
     :root {
-      --bg: #0b1120;
-      --surface: #111827;
-      --surface-2: #1e293b;
-      --border: #263248;
-      --text: #e2e8f0;
-      --muted: #94a3b8;
+      --bg: #080c14;
+      --bg-radial-1: rgba(14, 165, 233, 0.10);
+      --bg-radial-2: rgba(37, 99, 235, 0.08);
+      --surface: #0f1624;
+      --surface-elevated: #151f32;
+      --surface-subtle: #111928;
+      --surface-hover: #1b2840;
+      --border: rgba(148, 163, 184, 0.14);
+      --border-strong: rgba(148, 163, 184, 0.25);
+      --text: #f1f5f9;
+      --text-secondary: #cbd5e1;
+      --muted: #8b9bb4;
       --accent: #38bdf8;
+      --accent-strong: #0ea5e9;
       --accent-soft: rgba(56, 189, 248, 0.14);
+      --cta-bg: #f8fafc;
+      --cta-text: #090d16;
+      --cta-hover-bg: #ffffff;
+      --cta-shadow: 0 12px 32px -10px rgba(0, 0, 0, 0.72), 0 1px 0 rgba(255, 255, 255, 0.9) inset;
+      --card-shadow: 0 24px 60px -28px rgba(0, 0, 0, 0.78), 0 1px 0 rgba(255, 255, 255, 0.05) inset;
       --ok: #22c55e;
+      --ok-soft: rgba(34, 197, 94, 0.13);
+      --ok-border: rgba(34, 197, 94, 0.30);
       --warn: #f59e0b;
-      --err: #ef4444;
+      --warn-soft: rgba(245, 158, 11, 0.13);
+      --warn-border: rgba(245, 158, 11, 0.30);
+      --err: #f87171;
+      --err-soft: rgba(248, 113, 113, 0.13);
+      --err-border: rgba(248, 113, 113, 0.36);
       --off: #64748b;
+      --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
     }
+
     html[data-theme="light"] {
-      --bg: #f8fafc;
+      --bg: #f3f6fb;
+      --bg-radial-1: rgba(14, 165, 233, 0.09);
+      --bg-radial-2: rgba(37, 99, 235, 0.06);
       --surface: #ffffff;
-      --surface-2: #f1f5f9;
-      --border: #cbd5e1;
+      --surface-elevated: #f8fafc;
+      --surface-subtle: #f1f5f9;
+      --surface-hover: #e8eff8;
+      --border: rgba(15, 23, 42, 0.09);
+      --border-strong: rgba(15, 23, 42, 0.18);
       --text: #0f172a;
-      --muted: #475569;
+      --text-secondary: #334155;
+      --muted: #64748b;
       --accent: #0284c7;
-      --accent-soft: rgba(2, 132, 199, 0.12);
+      --accent-strong: #0369a1;
+      --accent-soft: rgba(2, 132, 199, 0.10);
+      --cta-bg: #0f172a;
+      --cta-text: #f8fafc;
+      --cta-hover-bg: #1e293b;
+      --cta-shadow: 0 12px 28px -10px rgba(15, 23, 42, 0.42), 0 1px 0 rgba(255, 255, 255, 0.12) inset;
+      --card-shadow: 0 20px 44px -28px rgba(15, 23, 42, 0.18), 0 1px 2px rgba(15, 23, 42, 0.04);
+      --ok: #16a34a;
+      --ok-soft: rgba(22, 163, 74, 0.10);
+      --ok-border: rgba(22, 163, 74, 0.25);
+      --warn: #d97706;
+      --warn-soft: rgba(217, 119, 6, 0.10);
+      --warn-border: rgba(217, 119, 6, 0.28);
+      --err: #dc2626;
+      --err-soft: rgba(220, 38, 38, 0.09);
+      --err-border: rgba(220, 38, 38, 0.28);
+      --off: #94a3b8;
     }
+
     * { box-sizing: border-box; }
+
     html, body {
       margin: 0;
       padding: 0;
@@ -37,113 +83,198 @@
       width: 100%;
       background: var(--bg);
       color: var(--text);
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
       overflow: hidden;
     }
+
+    .svg-defs-host {
+      position: absolute;
+      width: 0;
+      height: 0;
+      overflow: hidden;
+      pointer-events: none;
+    }
+
     .shell {
       display: flex;
       flex-direction: column;
       height: 100%;
       width: 100%;
     }
+
+    /* ── Top Navigation Bar ────────────────────────────────────────── */
     .topbar {
-      height: 44px;
-      min-height: 44px;
+      height: 54px;
+      min-height: 54px;
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
-      padding: 0 12px;
+      padding: 0 16px;
       background: var(--surface);
       border-bottom: 1px solid var(--border);
       user-select: none;
+      z-index: 10;
     }
+
     .brand {
       display: flex;
       align-items: center;
-      gap: 8px;
-      font-weight: 600;
-      font-size: 13px;
-      letter-spacing: 0.01em;
+      gap: 10px;
+      min-width: 0;
+      flex-shrink: 0;
+    }
+
+    .brand-logo {
+      width: 30px;
+      height: 30px;
+      border-radius: 7px;
+      object-fit: contain;
+      flex-shrink: 0;
+      filter: drop-shadow(0 2px 6px rgba(14, 165, 233, 0.26));
+    }
+
+    .brand-name {
+      font-weight: 650;
+      font-size: 14px;
+      letter-spacing: -0.02em;
+      color: var(--text);
       white-space: nowrap;
     }
+
     .host-tag {
+      font-family: var(--mono);
       font-size: 11px;
       font-weight: 500;
       color: var(--muted);
-      background: var(--surface-2);
+      background: var(--surface-subtle);
       border: 1px solid var(--border);
-      border-radius: 999px;
-      padding: 2px 8px;
+      border-radius: 6px;
+      padding: 2px 7px;
+      max-width: 160px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
+
     .tabs {
-      display: flex;
+      display: inline-flex;
       align-items: center;
-      gap: 4px;
+      gap: 2px;
+      padding: 3px;
+      border-radius: 10px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      flex-shrink: 0;
     }
+
     .tab {
       appearance: none;
       border: 1px solid transparent;
       background: transparent;
       color: var(--muted);
+      font-family: inherit;
       font-size: 12.5px;
-      font-weight: 500;
-      padding: 6px 12px;
+      font-weight: 550;
+      padding: 5px 12px;
       border-radius: 7px;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+      white-space: nowrap;
+      transition: background 140ms ease, color 140ms ease, box-shadow 140ms ease;
     }
+
     .tab:hover {
       color: var(--text);
-      background: var(--surface-2);
     }
+
     .tab.active {
-      color: var(--accent);
-      background: var(--accent-soft);
-      border-color: rgba(56, 189, 248, 0.35);
+      color: var(--text);
+      background: var(--surface);
+      border-color: var(--border);
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.14);
     }
+
+    .tab-agy-icon {
+      width: 15px;
+      height: 14px;
+      flex-shrink: 0;
+      display: block;
+    }
+
     .dot {
       width: 7px;
       height: 7px;
       border-radius: 50%;
       background: var(--off);
       flex-shrink: 0;
+      transition: background 180ms ease, box-shadow 180ms ease;
     }
-    .dot.ok { background: var(--ok); }
-    .dot.warn { background: var(--warn); }
-    .dot.err { background: var(--err); }
+    .dot.ok {
+      background: var(--ok);
+      box-shadow: 0 0 0 3px var(--ok-soft);
+    }
+    .dot.warn {
+      background: var(--warn);
+      box-shadow: 0 0 0 3px var(--warn-soft);
+    }
+    .dot.err {
+      background: var(--err);
+      box-shadow: 0 0 0 3px var(--err-soft);
+    }
+
     .actions {
       display: flex;
       align-items: center;
       gap: 6px;
+      flex-shrink: 0;
     }
+
     .icon-btn {
       appearance: none;
       border: 1px solid var(--border);
-      background: var(--surface-2);
-      color: var(--text);
+      background: var(--surface-subtle);
+      color: var(--text-secondary);
+      font-family: inherit;
       font-size: 12px;
-      padding: 4px 9px;
-      border-radius: 6px;
+      font-weight: 500;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 7px;
       cursor: pointer;
       text-decoration: none;
       display: inline-flex;
       align-items: center;
       gap: 5px;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
     }
+
     .icon-btn:hover {
-      border-color: var(--accent);
-      color: var(--accent);
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+      color: var(--text);
     }
+
+    .icon-btn.square {
+      width: 30px;
+      padding: 0;
+      justify-content: center;
+    }
+
+    /* ── Main Viewport & Panes ─────────────────────────────────────── */
     .viewport {
       position: relative;
       flex: 1;
       width: 100%;
       overflow: hidden;
     }
+
     .pane {
       position: absolute;
       inset: 0;
@@ -151,302 +282,1041 @@
       height: 100%;
       display: none;
     }
-    .pane.active {
-      display: block;
-    }
+    .pane.active { display: block; }
+
     iframe {
       width: 100%;
       height: 100%;
       border: 0;
       background: var(--bg);
     }
+
     .agy-panel {
       height: 100%;
       overflow-y: auto;
-      padding: 24px 20px;
+      padding: 36px 20px 40px;
+      background:
+        radial-gradient(660px 360px at 50% -30px, var(--bg-radial-1), transparent 72%),
+        radial-gradient(520px 340px at 85% 20%, var(--bg-radial-2), transparent 72%),
+        var(--bg);
     }
-    .agy-container {
-      max-width: 880px;
+
+    .agy-stage {
+      max-width: 780px;
       margin: 0 auto;
-      display: grid;
+      display: flex;
+      flex-direction: column;
       gap: 16px;
     }
-    .card {
+
+    /* ── Surface Cards ─────────────────────────────────────────────── */
+    .surface-card {
+      position: relative;
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 12px;
-      padding: 20px;
+      border-radius: 18px;
+      box-shadow: var(--card-shadow);
+      overflow: hidden;
     }
-    .card-header {
+
+    /* ── Animated Antigravity Logo ─────────────────────────────────── */
+    @keyframes agyFloat {
+      0%, 100% { transform: translateY(0px); }
+      50% { transform: translateY(-6px); }
+    }
+    @keyframes agyHaloPulse {
+      0%, 100% { opacity: 0.58; transform: scale(0.95); }
+      50% { opacity: 0.92; transform: scale(1.06); }
+    }
+    @keyframes orbOrbitA {
+      0%, 100% { transform: translate(0px, 0px) scale(1); }
+      50% { transform: translate(2.0px, -1.6px) scale(1.08); }
+    }
+    @keyframes orbOrbitB {
+      0%, 100% { transform: translate(0px, 0px) scale(1); }
+      50% { transform: translate(-1.8px, 1.6px) scale(1.06); }
+    }
+    @keyframes orbOrbitC {
+      0%, 100% { transform: translate(0px, 0px) scale(1); }
+      50% { transform: translate(1.4px, 1.8px) scale(0.95); }
+    }
+    @keyframes agyRingSpin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    @keyframes shimmerSweep {
+      0% { transform: translateX(-140%) skewX(-20deg); }
+      100% { transform: translateX(240%) skewX(-20deg); }
+    }
+
+    .agy-orb-a { animation: orbOrbitA 5.0s ease-in-out infinite; transform-origin: center; }
+    .agy-orb-b { animation: orbOrbitB 6.2s ease-in-out infinite; transform-origin: center; }
+    .agy-orb-c { animation: orbOrbitC 7.4s ease-in-out infinite; transform-origin: center; }
+
+    /* ── Signed-Out Hero View ──────────────────────────────────────── */
+    .hero-body {
+      padding: 46px 36px 38px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      transition: padding 220ms ease;
+    }
+
+    .surface-card.setup-active .hero-body {
+      padding: 26px 32px 22px;
+    }
+
+    .surface-card.setup-active .hero-emblem {
+      width: 72px;
+      height: 72px;
+      margin-bottom: 14px;
+    }
+
+    .surface-card.setup-active .hero-mark-svg {
+      width: 38px;
+      height: 36px;
+    }
+
+    .surface-card.setup-active .hero-title {
+      font-size: 21px;
+      margin-bottom: 6px;
+    }
+
+    .surface-card.setup-active .hero-subtitle {
+      margin-bottom: 16px;
+      font-size: 13.5px;
+    }
+
+    .surface-card.setup-active .hero-footnote {
+      display: none;
+    }
+
+    .hero-emblem {
+      position: relative;
+      width: 112px;
+      height: 112px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 24px;
+      transition: width 220ms ease, height 220ms ease, margin-bottom 220ms ease;
+    }
+
+    .hero-halo {
+      position: absolute;
+      inset: -14px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(49, 134, 255, 0.24) 0%, rgba(252, 65, 61, 0.10) 35%, rgba(0, 185, 92, 0.08) 58%, transparent 74%);
+      filter: blur(14px);
+      animation: agyHaloPulse 5.2s ease-in-out infinite;
+      pointer-events: none;
+    }
+
+    .hero-ring {
+      position: absolute;
+      inset: 2px;
+      border-radius: 50%;
+      border: 1px solid var(--border);
+      background: linear-gradient(180deg, var(--surface-elevated), var(--surface));
+      box-shadow: 0 14px 30px -12px rgba(0, 0, 0, 0.48), 0 1px 0 rgba(255, 255, 255, 0.08) inset;
+    }
+
+    .hero-ring::after {
+      content: "";
+      position: absolute;
+      inset: -1px;
+      border-radius: 50%;
+      padding: 1.5px;
+      background: conic-gradient(from 0deg, transparent 0deg, rgba(49, 134, 255, 0.55) 60deg, rgba(0, 185, 92, 0.42) 110deg, rgba(255, 228, 50, 0.36) 155deg, rgba(252, 65, 61, 0.42) 200deg, transparent 255deg);
+      -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+      -webkit-mask-composite: xor;
+      mask-composite: exclude;
+      animation: agyRingSpin 12s linear infinite;
+      opacity: 0.78;
+    }
+
+    .hero-mark-float {
+      position: relative;
+      z-index: 2;
+      animation: agyFloat 5.2s ease-in-out infinite;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .hero-mark-svg {
+      width: 58px;
+      height: 54px;
+      display: block;
+      filter: drop-shadow(0 6px 14px rgba(49, 134, 255, 0.24));
+      transition: width 220ms ease, height 220ms ease;
+    }
+
+    .hero-title {
+      margin: 0 0 10px;
+      font-size: 27px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      line-height: 1.18;
+      color: var(--text);
+    }
+
+    .hero-subtitle {
+      margin: 0 0 28px;
+      max-width: 470px;
+      font-size: 14.5px;
+      line-height: 1.58;
+      color: var(--muted);
+    }
+
+    .hero-subtitle strong {
+      color: var(--text-secondary);
+      font-weight: 600;
+    }
+
+    .hero-signin-btn {
+      position: relative;
+      appearance: none;
+      border: 0;
+      background: var(--cta-bg);
+      color: var(--cta-text);
+      font-family: inherit;
+      font-size: 16px;
+      font-weight: 650;
+      letter-spacing: -0.015em;
+      min-height: 58px;
+      padding: 0 30px;
+      border-radius: 15px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 13px;
+      box-shadow: var(--cta-shadow);
+      overflow: hidden;
+      transition: transform 160ms cubic-bezier(0.22, 1, 0.36, 1), background 160ms ease, box-shadow 160ms ease;
+    }
+
+    .hero-signin-btn::after {
+      content: "";
+      position: absolute;
+      inset: 0;
+      width: 45%;
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.35), transparent);
+      transform: translateX(-140%) skewX(-20deg);
+      pointer-events: none;
+    }
+
+    html[data-theme="light"] .hero-signin-btn::after {
+      background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.14), transparent);
+    }
+
+    .hero-signin-btn:hover:not(:disabled) {
+      background: var(--cta-hover-bg);
+      transform: translateY(-2px);
+      box-shadow: 0 18px 38px -12px rgba(49, 134, 255, 0.36), var(--cta-shadow);
+    }
+
+    .hero-signin-btn:hover:not(:disabled)::after {
+      animation: shimmerSweep 0.85s ease forwards;
+    }
+
+    .hero-signin-btn:active:not(:disabled) {
+      transform: translateY(0px) scale(0.985);
+    }
+
+    .hero-signin-btn:disabled {
+      opacity: 0.72;
+      cursor: wait;
+    }
+
+    .hero-signin-btn .btn-agy-svg {
+      width: 26px;
+      height: 24px;
+      flex-shrink: 0;
+      display: block;
+    }
+
+    .hero-signin-btn .btn-arrow {
+      font-size: 18px;
+      line-height: 1;
+      opacity: 0.65;
+      transition: transform 160ms ease, opacity 160ms ease;
+    }
+
+    .hero-signin-btn:hover:not(:disabled) .btn-arrow {
+      transform: translateX(3px);
+      opacity: 1;
+    }
+
+    .hero-footnote {
+      margin: 18px 0 0;
+      max-width: 580px;
+      font-size: 12.5px;
+      line-height: 1.6;
+      color: var(--muted);
+    }
+
+    .hero-footnote code {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      padding: 2px 6px;
+      border-radius: 5px;
+      white-space: nowrap;
+    }
+
+    /* ── Embedded Setup Drawer ─────────────────────────────────────── */
+    .setup-drawer {
+      display: none;
+      width: 100%;
+      border-top: 1px solid var(--border);
+      background: #070b12;
+      text-align: left;
+    }
+
+    .setup-drawer.open {
+      display: block;
+    }
+
+    .setup-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      background: var(--surface-elevated);
+      border-bottom: 1px solid var(--border);
+      font-size: 12.5px;
+      color: var(--text-secondary);
+    }
+
+    .setup-bar-left {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+      line-height: 1.4;
+    }
+
+    .setup-bar code {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--accent);
+      white-space: nowrap;
+    }
+
+    .setup-frame-wrap {
+      height: 360px;
+      width: 100%;
+    }
+
+    /* ── Signed-In Connected View ──────────────────────────────────── */
+    .connected-header {
+      padding: 24px 26px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      flex-wrap: wrap;
+    }
+
+    .identity-block {
+      display: flex;
+      align-items: center;
+      gap: 16px;
+      min-width: 0;
+      flex: 1 1 280px;
+    }
+
+    .connected-emblem {
+      position: relative;
+      width: 56px;
+      height: 56px;
+      border-radius: 16px;
+      background: linear-gradient(180deg, var(--surface-elevated), var(--surface-subtle));
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      box-shadow: 0 10px 24px -14px rgba(0, 0, 0, 0.55);
+    }
+
+    .connected-emblem svg {
+      width: 32px;
+      height: 30px;
+      display: block;
+    }
+
+    .connected-emblem.busy {
+      box-shadow: 0 0 26px -6px rgba(49, 134, 255, 0.36);
+    }
+
+    .identity-text {
+      min-width: 0;
+    }
+
+    .identity-heading {
+      margin: 0;
+      font-size: 19px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      color: var(--text);
+    }
+
+    .user-chip {
+      margin-top: 6px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 13px;
+      color: var(--text-secondary);
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+
+    .avatar-circle {
+      width: 22px;
+      height: 22px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #0ea5e9, #2563eb);
+      color: #ffffff;
+      font-size: 10.5px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      text-transform: uppercase;
+    }
+
+    .user-email {
+      font-weight: 550;
+      color: var(--text);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 280px;
+    }
+
+    .meta-sep {
+      color: var(--muted);
+      opacity: 0.55;
+      font-weight: 700;
+    }
+
+    .meta-muted {
+      color: var(--muted);
+      font-size: 12px;
+      font-family: var(--mono);
+    }
+
+    .status-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      color: var(--muted);
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .status-badge.ok {
+      color: var(--ok);
+      background: var(--ok-soft);
+      border-color: var(--ok-border);
+    }
+
+    .status-badge.warn {
+      color: var(--warn);
+      background: var(--warn-soft);
+      border-color: var(--warn-border);
+    }
+
+    .status-badge.err {
+      color: var(--err);
+      background: var(--err-soft);
+      border-color: var(--err-border);
+    }
+
+    /* ── Live Stats Strip (Hairline Divided) ───────────────────────── */
+    .stats-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      border-top: 1px solid var(--border);
+      background: var(--surface-subtle);
+    }
+
+    .stats-strip.hidden {
+      display: none;
+    }
+
+    .stat-cell {
+      padding: 16px 22px;
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .stat-cell:last-child {
+      border-right: 0;
+    }
+
+    .stat-label {
+      font-size: 10.5px;
+      font-weight: 650;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .stat-value {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+      color: var(--text);
+      line-height: 1.2;
+      white-space: nowrap;
+      margin-top: 2px;
+    }
+
+    .stat-sub {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    .stat-sub.attn {
+      color: var(--warn);
+      font-weight: 600;
+    }
+
+    /* ── Action Bar ────────────────────────────────────────────────── */
+    .action-bar {
+      padding: 18px 26px 22px;
+      border-top: 1px solid var(--border);
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 12px;
       flex-wrap: wrap;
-      margin-bottom: 8px;
     }
-    .card h2 {
-      margin: 0;
-      font-size: 16.5px;
+
+    .action-group {
       display: flex;
       align-items: center;
       gap: 10px;
-    }
-    .card p {
-      margin: 0 0 12px 0;
-      font-size: 13.5px;
-      line-height: 1.55;
-      color: var(--muted);
-    }
-    .pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      font-size: 11.5px;
-      font-weight: 600;
-      padding: 3px 10px;
-      border-radius: 999px;
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      color: var(--muted);
-    }
-    .pill.ok { color: var(--ok); border-color: rgba(34, 197, 94, 0.35); background: rgba(34, 197, 94, 0.1); }
-    .pill.warn { color: var(--warn); border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.1); }
-    .kv-grid {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
-      gap: 10px;
-      margin-top: 12px;
-    }
-    .kv {
-      background: var(--surface-2);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 10px 12px;
-    }
-    .kv-label {
-      font-size: 11px;
-      text-transform: uppercase;
-      letter-spacing: 0.04em;
-      color: var(--muted);
-      margin-bottom: 4px;
-    }
-    .kv-value {
-      font-size: 13.5px;
-      font-weight: 600;
-      display: flex;
-      align-items: center;
-      gap: 7px;
-      word-break: break-word;
-    }
-    .btn-row {
-      display: flex;
       flex-wrap: wrap;
-      gap: 10px;
-      margin-top: 14px;
     }
+
     .btn-primary {
       appearance: none;
-      border: 1px solid var(--accent);
-      background: var(--accent);
-      color: #0b1120;
+      border: 0;
+      background: var(--cta-bg);
+      color: var(--cta-text);
+      font-family: inherit;
       font-weight: 600;
       font-size: 13.5px;
-      padding: 9px 16px;
-      border-radius: 8px;
+      height: 40px;
+      padding: 0 18px;
+      border-radius: 10px;
       cursor: pointer;
       text-decoration: none;
       display: inline-flex;
       align-items: center;
-      gap: 7px;
+      justify-content: center;
+      gap: 8px;
+      white-space: nowrap;
+      box-shadow: 0 6px 18px -8px rgba(0, 0, 0, 0.45);
+      transition: transform 140ms ease, background 140ms ease, opacity 140ms ease;
     }
+
+    .btn-primary:hover:not(:disabled) {
+      background: var(--cta-hover-bg);
+      transform: translateY(-1px);
+    }
+
+    .btn-primary:active:not(:disabled) {
+      transform: translateY(0px) scale(0.985);
+    }
+
     .btn-primary:disabled {
       opacity: 0.65;
       cursor: wait;
     }
+
     .btn-secondary {
       appearance: none;
       border: 1px solid var(--border);
-      background: var(--surface-2);
-      color: var(--text);
-      font-weight: 500;
+      background: var(--surface-elevated);
+      color: var(--text-secondary);
+      font-family: inherit;
+      font-weight: 550;
       font-size: 13px;
-      padding: 9px 14px;
-      border-radius: 8px;
+      height: 40px;
+      padding: 0 14px;
+      border-radius: 10px;
       cursor: pointer;
       text-decoration: none;
       display: inline-flex;
       align-items: center;
-      gap: 6px;
+      justify-content: center;
+      gap: 7px;
+      white-space: nowrap;
+      transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
     }
-    .btn-secondary:hover { border-color: var(--accent); color: var(--accent); }
-    .setup-drawer {
-      display: none;
-      margin-top: 16px;
-      border: 1px solid rgba(56, 189, 248, 0.4);
+
+    .btn-secondary:hover:not(:disabled) {
+      background: var(--surface-hover);
+      border-color: var(--border-strong);
+      color: var(--text);
+    }
+
+    .btn-secondary:disabled {
+      opacity: 0.6;
+      cursor: wait;
+    }
+
+    .btn-signout {
+      appearance: none;
+      border: 1px solid var(--border);
+      background: transparent;
+      color: var(--muted);
+      font-family: inherit;
+      font-weight: 550;
+      font-size: 13px;
+      height: 40px;
+      padding: 0 14px;
       border-radius: 10px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      white-space: nowrap;
+      transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+
+    .btn-signout svg {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+    }
+
+    .btn-signout:hover:not(:disabled) {
+      color: var(--err);
+      background: var(--err-soft);
+      border-color: var(--err-border);
+    }
+
+    .btn-signout.confirming {
+      color: var(--err);
+      background: var(--err-soft);
+      border-color: var(--err-border);
+      font-weight: 650;
+    }
+
+    .btn-signout:disabled {
+      opacity: 0.6;
+      cursor: wait;
+    }
+
+    /* ── Inline Banners ────────────────────────────────────────────── */
+    .inline-banner {
+      display: none;
+      margin: 0 26px 18px;
+      padding: 11px 14px;
+      border-radius: 10px;
+      font-size: 13px;
+      line-height: 1.45;
+    }
+
+    .inline-banner.show { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .inline-banner.ok {
+      background: var(--ok-soft);
+      border: 1px solid var(--ok-border);
+      color: var(--text);
+    }
+    .inline-banner.err {
+      background: var(--err-soft);
+      border: 1px solid var(--err-border);
+      color: var(--text);
+    }
+
+    .inline-banner code {
+      font-family: var(--mono);
+      font-size: 12px;
+    }
+
+    /* ── Secondary Workspace & Environment Strip ───────────────────── */
+    .companion-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
       overflow: hidden;
-      background: #0f172a;
     }
-    .setup-drawer.open {
-      display: block;
-    }
-    .setup-bar {
+
+    .companion-row {
+      padding: 16px 22px;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 10px;
-      padding: 8px 12px;
-      background: var(--surface-2);
-      border-bottom: 1px solid var(--border);
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .companion-info {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+      flex: 1 1 260px;
+    }
+
+    .companion-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: var(--text);
+    }
+
+    .companion-desc {
       font-size: 12.5px;
-      color: var(--text);
+      color: var(--muted);
+      margin-top: 2px;
+      line-height: 1.4;
     }
-    .setup-frame-wrap {
-      height: 390px;
-      width: 100%;
+
+    .env-strip {
+      border-top: 1px solid var(--border);
+      background: var(--surface-subtle);
+      padding: 11px 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 22px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--muted);
     }
-    .notice {
-      display: none;
-      margin-top: 12px;
-      padding: 10px 12px;
-      border-radius: 8px;
-      font-size: 13px;
-      background: rgba(34, 197, 94, 0.12);
-      border: 1px solid rgba(34, 197, 94, 0.35);
-      color: var(--text);
+
+    .env-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      white-space: nowrap;
     }
-    .notice.show { display: block; }
-    @media (max-width: 640px) {
-      .host-tag, .hide-mobile { display: none; }
-      .tab { padding: 6px 9px; font-size: 12px; }
+
+    .env-label {
+      color: var(--muted);
+    }
+
+    .env-val {
+      color: var(--text-secondary);
+      font-family: var(--mono);
+      font-size: 11.5px;
+      font-weight: 500;
+    }
+
+    /* ── View Visibility ───────────────────────────────────────────── */
+    .view-hidden { display: none !important; }
+
+    /* ── Responsive ────────────────────────────────────────────────── */
+    @media (max-width: 680px) {
+      .topbar { padding: 0 10px; gap: 8px; }
+      .brand-name, .host-tag, .hide-mobile { display: none; }
+      .tab { padding: 5px 9px; font-size: 12px; gap: 5px; }
+      .agy-panel { padding: 18px 12px 24px; }
+      .hero-body { padding: 34px 20px 28px; }
+      .hero-title { font-size: 22px; }
+      .hero-signin-btn { width: 100%; }
+      .connected-header { padding: 20px 18px 18px; }
+      .stats-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .stat-cell { padding: 14px 16px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
+      .stat-cell:nth-child(2n) { border-right: 0; }
+      .stat-cell:nth-last-child(-n+2) { border-bottom: 0; }
+      .action-bar { padding: 16px 18px 18px; flex-direction: column; align-items: stretch; }
+      .action-group { width: 100%; }
+      .action-group .btn-primary { flex: 1 1 100%; }
+      .action-group .btn-secondary,
+      .action-group .btn-signout { flex: 1 1 auto; }
+      .companion-row { padding: 14px 18px; }
+      .env-strip { padding: 10px 18px; }
       .setup-frame-wrap { height: 320px; }
+      .inline-banner { margin: 0 18px 14px; }
+      .user-email { max-width: 220px; }
+      .user-chip .meta-sep { display: none; }
+      .user-chip .meta-muted { flex-basis: 100%; padding-left: 30px; margin-top: -3px; }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .hero-mark-float,
+      .hero-halo,
+      .hero-ring::after,
+      .agy-orb-a,
+      .agy-orb-b,
+      .agy-orb-c {
+        animation: none !important;
+      }
+      .hero-signin-btn::after {
+        display: none;
+      }
     }
   </style>
 </head>
 <body>
+  <!-- Always-rendered shared SVG gradients so hidden/toggled views always resolve url(#agy-g-*) -->
+  <svg class="svg-defs-host" aria-hidden="true" focusable="false">
+    <defs>
+      <radialGradient id="agy-g-blue" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#3186FF" stop-opacity="1"/>
+        <stop offset="65%" stop-color="#3186FF" stop-opacity="0.72"/>
+        <stop offset="100%" stop-color="#3186FF" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="agy-g-green" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#00C462" stop-opacity="1"/>
+        <stop offset="60%" stop-color="#00B95C" stop-opacity="0.75"/>
+        <stop offset="100%" stop-color="#00B95C" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="agy-g-yellow" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#FFE432" stop-opacity="1"/>
+        <stop offset="58%" stop-color="#FBBC04" stop-opacity="0.8"/>
+        <stop offset="100%" stop-color="#FBBC04" stop-opacity="0"/>
+      </radialGradient>
+      <radialGradient id="agy-g-red" cx="50%" cy="50%" r="50%">
+        <stop offset="0%" stop-color="#FC413D" stop-opacity="1"/>
+        <stop offset="58%" stop-color="#FC413D" stop-opacity="0.78"/>
+        <stop offset="100%" stop-color="#FC413D" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+  </svg>
+
   <div class="shell">
     <header class="topbar">
       <div class="brand">
-        <span>Home Agent</span>
+        <img class="brand-logo" src="assets/home-agent-logo.png" alt="Home Agent" width="30" height="30" />
+        <span class="brand-name">Home Agent</span>
         <span class="host-tag" id="host-tag">loading…</span>
       </div>
 
-      <nav class="tabs" role="tablist">
-        <button class="tab" data-tab="agy" role="tab">
-          <span class="dot" id="dot-agy"></span>
+      <nav class="tabs" role="tablist" aria-label="Home Agent workspaces">
+        <button class="tab" data-tab="agy" role="tab" aria-selected="false">
+          <svg class="tab-agy-icon" viewBox="0 0 16 15" fill="none" aria-hidden="true">
+            <defs>
+              <clipPath id="agy-clip-tab">
+                <path d="M14.0777 13.984C14.945 14.6345 16.2458 14.2008 15.0533 13.0084C11.476 9.53949 12.2349 0 7.79033 0C3.34579 0 4.10461 9.53949 0.527295 13.0084C-0.773543 14.3092 0.635692 14.6345 1.50293 13.984C4.86344 11.7076 4.64663 7.69664 7.79033 7.69664C10.934 7.69664 10.7172 11.7076 14.0777 13.984Z"/>
+              </clipPath>
+            </defs>
+            <g clip-path="url(#agy-clip-tab)">
+              <rect width="16" height="15" fill="#3186FF"/>
+              <circle cx="2.0" cy="8.2" r="7.4" fill="url(#agy-g-green)"/>
+              <circle cx="5.8" cy="1.2" r="6.4" fill="url(#agy-g-yellow)"/>
+              <circle cx="13.2" cy="4.4" r="7.2" fill="url(#agy-g-red)"/>
+              <circle cx="9.6" cy="13.6" r="7.2" fill="url(#agy-g-blue)"/>
+            </g>
+          </svg>
           <span>Antigravity</span>
+          <span class="dot" id="dot-agy"></span>
         </button>
-        <button class="tab" data-tab="pi" role="tab">
+        <button class="tab" data-tab="pi" role="tab" aria-selected="false">
           <span class="dot" id="dot-pi"></span>
           <span>PI WEB</span>
         </button>
-        <button class="tab" data-tab="terminal" role="tab">
+        <button class="tab" data-tab="terminal" role="tab" aria-selected="false">
           <span class="dot" id="dot-term"></span>
           <span>Terminal</span>
         </button>
       </nav>
 
       <div class="actions">
-        <button class="icon-btn hide-mobile" id="btn-popout" title="Open current workspace in a full tab">Pop out ↗</button>
-        <button class="icon-btn" id="btn-refresh" title="Refresh status">↻</button>
+        <button class="icon-btn hide-mobile" id="btn-popout" title="Open active workspace in a new tab">Pop out ↗</button>
+        <button class="icon-btn square" id="btn-refresh" title="Refresh status" aria-label="Refresh status">↻</button>
       </div>
     </header>
 
     <main class="viewport">
       <section class="pane" id="pane-agy">
         <div class="agy-panel">
-          <div class="agy-container">
-            <div class="card">
-              <div class="card-header">
-                <h2>
-                  <span class="dot" id="agy-card-dot"></span>
-                  Google Antigravity
-                </h2>
-                <span class="pill" id="agy-status-pill">Checking…</span>
-              </div>
-              <p id="agy-lead">
-                Connect this Home Assistant server to <strong>antigravity.google.com</strong> and
-                <strong>Antigravity Mobile</strong> with one click — no open ports, reverse proxy, or manual commands needed.
-              </p>
+          <div class="agy-stage">
 
-              <div class="btn-row" id="agy-cta-row">
-                <button class="btn-primary" id="btn-agy-setup">Sign in &amp; Start Antigravity</button>
-                <a class="btn-primary" id="btn-agy-open-web" style="display:none" href="https://antigravity.google.com" target="_blank" rel="noopener noreferrer">
-                  Open Antigravity Web ↗
-                </a>
-                <a class="btn-secondary" id="btn-open-hub" style="display:none" target="_blank" rel="noopener noreferrer">
-                  Open Local Hub ↗
-                </a>
-                <button class="btn-secondary" id="btn-agy-relogin" style="display:none">Re-sign in</button>
-                <button class="btn-secondary" id="btn-agy-pause" style="display:none">Pause Remote Control</button>
-              </div>
+            <!-- ── Signed-Out Hero Experience ─────────────────────── -->
+            <div class="surface-card" id="agy-signed-out-view">
+              <div class="hero-body">
+                <div class="hero-emblem" aria-hidden="true">
+                  <div class="hero-halo"></div>
+                  <div class="hero-ring"></div>
+                  <div class="hero-mark-float">
+                    <svg class="hero-mark-svg" viewBox="0 0 16 15" fill="none" xmlns="http://www.w3.org/2000/svg">
+                      <defs>
+                        <clipPath id="agy-clip-hero">
+                          <path d="M14.0777 13.984C14.945 14.6345 16.2458 14.2008 15.0533 13.0084C11.476 9.53949 12.2349 0 7.79033 0C3.34579 0 4.10461 9.53949 0.527295 13.0084C-0.773543 14.3092 0.635692 14.6345 1.50293 13.984C4.86344 11.7076 4.64663 7.69664 7.79033 7.69664C10.934 7.69664 10.7172 11.7076 14.0777 13.984Z"/>
+                        </clipPath>
+                      </defs>
+                      <g clip-path="url(#agy-clip-hero)">
+                        <rect width="16" height="15" fill="#3186FF"/>
+                        <g class="agy-orb-b"><circle cx="2.0" cy="8.2" r="7.4" fill="url(#agy-g-green)"/></g>
+                        <g class="agy-orb-c"><circle cx="5.8" cy="1.2" r="6.4" fill="url(#agy-g-yellow)"/></g>
+                        <g class="agy-orb-a"><circle cx="13.2" cy="4.4" r="7.2" fill="url(#agy-g-red)"/></g>
+                        <g class="agy-orb-b"><circle cx="9.6" cy="13.6" r="7.2" fill="url(#agy-g-blue)"/></g>
+                      </g>
+                    </svg>
+                  </div>
+                </div>
 
-              <div class="notice" id="agy-done-notice">
-                Signed in and connected! The setup terminal has been moved to the background (sticky <code>tmux</code> session) while Antigravity Remote Control stays live.
+                <h1 class="hero-title">Sign in to Google Antigravity</h1>
+                <p class="hero-subtitle">
+                  Connect this Home Assistant server to <strong>antigravity.google.com</strong> and
+                  <strong>Antigravity Mobile</strong> with one click — no open ports or reverse proxy required.
+                </p>
+
+                <button class="hero-signin-btn" id="btn-agy-setup" type="button">
+                  <svg class="btn-agy-svg" viewBox="0 0 16 15" fill="none" aria-hidden="true">
+                    <defs>
+                      <clipPath id="agy-clip-btn">
+                        <path d="M14.0777 13.984C14.945 14.6345 16.2458 14.2008 15.0533 13.0084C11.476 9.53949 12.2349 0 7.79033 0C3.34579 0 4.10461 9.53949 0.527295 13.0084C-0.773543 14.3092 0.635692 14.6345 1.50293 13.984C4.86344 11.7076 4.64663 7.69664 7.79033 7.69664C10.934 7.69664 10.7172 11.7076 14.0777 13.984Z"/>
+                      </clipPath>
+                    </defs>
+                    <g clip-path="url(#agy-clip-btn)">
+                      <rect width="16" height="15" fill="#3186FF"/>
+                      <g class="agy-orb-b"><circle cx="2.0" cy="8.2" r="7.4" fill="url(#agy-g-green)"/></g>
+                      <g class="agy-orb-c"><circle cx="5.8" cy="1.2" r="6.4" fill="url(#agy-g-yellow)"/></g>
+                      <g class="agy-orb-a"><circle cx="13.2" cy="4.4" r="7.2" fill="url(#agy-g-red)"/></g>
+                      <g class="agy-orb-b"><circle cx="9.6" cy="13.6" r="7.2" fill="url(#agy-g-blue)"/></g>
+                    </g>
+                  </svg>
+                  <span id="btn-agy-setup-label">Sign in to Antigravity</span>
+                  <span class="btn-arrow" aria-hidden="true">→</span>
+                </button>
+
+                <p class="hero-footnote" id="hero-footnote">
+                  Runs <code>agy login --no-browser</code> in an embedded sticky session &amp; auto-hides once connected.
+                </p>
               </div>
 
               <div class="setup-drawer" id="agy-setup-drawer">
                 <div class="setup-bar">
-                  <span id="setup-bar-text">Running <code>agy login --no-browser</code> — sign in below and this terminal will move to the background automatically.</span>
-                  <button class="icon-btn" id="btn-hide-setup">Move to Background</button>
+                  <div class="setup-bar-left">
+                    <span class="dot warn"></span>
+                    <span id="setup-bar-text">Running <code>agy login --no-browser</code> — complete Google sign-in below; this terminal moves to the background automatically.</span>
+                  </div>
+                  <button class="icon-btn" id="btn-hide-setup" type="button">Move to Background</button>
                 </div>
                 <div class="setup-frame-wrap">
                   <iframe id="frame-agy-setup" title="Antigravity Setup Terminal"></iframe>
                 </div>
               </div>
+            </div>
 
-              <div class="kv-grid">
-                <div class="kv">
-                  <div class="kv-label">Machine Name</div>
-                  <div class="kv-value" id="agy-hostname">—</div>
+            <!-- ── Signed-In Connected Experience ─────────────────── -->
+            <div class="surface-card view-hidden" id="agy-signed-in-view">
+              <div class="connected-header">
+                <div class="identity-block">
+                  <div class="connected-emblem" id="connected-emblem" aria-hidden="true">
+                    <svg viewBox="0 0 16 15" fill="none" xmlns="http://www.w3.org/2000/svg">
+                      <defs>
+                        <clipPath id="agy-clip-conn">
+                          <path d="M14.0777 13.984C14.945 14.6345 16.2458 14.2008 15.0533 13.0084C11.476 9.53949 12.2349 0 7.79033 0C3.34579 0 4.10461 9.53949 0.527295 13.0084C-0.773543 14.3092 0.635692 14.6345 1.50293 13.984C4.86344 11.7076 4.64663 7.69664 7.79033 7.69664C10.934 7.69664 10.7172 11.7076 14.0777 13.984Z"/>
+                        </clipPath>
+                      </defs>
+                      <g clip-path="url(#agy-clip-conn)">
+                        <rect width="16" height="15" fill="#3186FF"/>
+                        <g class="agy-orb-b"><circle cx="2.0" cy="8.2" r="7.4" fill="url(#agy-g-green)"/></g>
+                        <g class="agy-orb-c"><circle cx="5.8" cy="1.2" r="6.4" fill="url(#agy-g-yellow)"/></g>
+                        <g class="agy-orb-a"><circle cx="13.2" cy="4.4" r="7.2" fill="url(#agy-g-red)"/></g>
+                        <g class="agy-orb-b"><circle cx="9.6" cy="13.6" r="7.2" fill="url(#agy-g-blue)"/></g>
+                      </g>
+                    </svg>
+                  </div>
+                  <div class="identity-text">
+                    <h1 class="identity-heading">Google Antigravity</h1>
+                    <div class="user-chip">
+                      <span class="avatar-circle" id="agy-avatar">G</span>
+                      <span class="user-email" id="agy-account-label">Signed in</span>
+                      <span class="meta-sep">·</span>
+                      <span class="meta-muted" id="agy-hostname-inline">homeassistant</span>
+                    </div>
+                  </div>
                 </div>
-                <div class="kv">
-                  <div class="kv-label">Google Sign-In</div>
-                  <div class="kv-value" id="agy-auth">—</div>
+
+                <span class="status-badge" id="agy-status-pill">
+                  <span class="dot" id="agy-card-dot"></span>
+                  <span id="agy-status-text">Checking…</span>
+                </span>
+              </div>
+
+              <div class="inline-banner ok" id="agy-done-notice">
+                <span>Signed in and connected — the setup terminal moved to the background (sticky <code>tmux</code> session) while Remote Control stays live.</span>
+              </div>
+
+              <div class="inline-banner err" id="agy-error-banner">
+                <span id="agy-error-text"></span>
+              </div>
+
+              <div class="stats-strip hidden" id="agy-stats-strip" aria-label="Antigravity live statistics">
+                <!-- Populated dynamically with directly available metrics only -->
+              </div>
+
+              <div class="action-bar">
+                <div class="action-group">
+                  <a class="btn-primary" id="btn-agy-open-web" href="https://antigravity.google.com" target="_blank" rel="noopener noreferrer">
+                    Open Antigravity Web ↗
+                  </a>
+                  <button class="btn-primary" id="btn-agy-resume" type="button" style="display:none">
+                    Start Remote Control
+                  </button>
+                  <a class="btn-secondary" id="btn-open-hub" style="display:none" target="_blank" rel="noopener noreferrer">
+                    Open Local Hub ↗
+                  </a>
+                  <button class="btn-secondary" id="btn-agy-pause" type="button" style="display:none">
+                    Pause Remote Control
+                  </button>
                 </div>
-                <div class="kv">
-                  <div class="kv-label">Remote Control</div>
-                  <div class="kv-value" id="agy-rc-state">—</div>
-                </div>
-                <div class="kv">
-                  <div class="kv-label">CLI Versions</div>
-                  <div class="kv-value" id="cli-versions">—</div>
+
+                <div class="action-group">
+                  <button class="btn-signout" id="btn-agy-logout" type="button">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+                      <polyline points="16 17 21 12 16 7"/>
+                      <line x1="21" y1="12" x2="9" y2="12"/>
+                    </svg>
+                    <span id="btn-agy-logout-label">Sign out</span>
+                  </button>
                 </div>
               </div>
             </div>
 
-            <div class="card">
-              <div class="card-header">
-                <h2>
+            <!-- ── Secondary Workspace & Environment Strip ────────── -->
+            <div class="companion-card">
+              <div class="companion-row">
+                <div class="companion-info">
                   <span class="dot" id="pi-card-dot"></span>
-                  PI WEB (Secondary Workspace)
-                </h2>
-                <button class="btn-secondary" id="btn-switch-pi">Open PI WEB →</button>
+                  <div>
+                    <div class="companion-title">PI WEB · Secondary Workspace</div>
+                    <div class="companion-desc">Self-hosted multi-session web UI inside Ingress for Gemini, Anthropic, OpenAI, or local models.</div>
+                  </div>
+                </div>
+                <button class="btn-secondary" id="btn-switch-pi" type="button">Open PI WEB →</button>
               </div>
-              <p>
-                Prefer a self-hosted multi-session web UI inside Home Assistant Ingress? Open <strong>PI WEB</strong>
-                for Gemini, Anthropic, OpenAI, OpenRouter, or local models.
-              </p>
-              <div class="kv-grid">
-                <div class="kv">
-                  <div class="kv-label">Home Assistant MCP</div>
-                  <div class="kv-value" id="ha-mcp-status">—</div>
-                </div>
-                <div class="kv">
-                  <div class="kv-label">Gemini API Key</div>
-                  <div class="kv-value" id="gemini-key-status">—</div>
-                </div>
-                <div class="kv">
-                  <div class="kv-label">Headless Browser</div>
-                  <div class="kv-value" id="browser-status">—</div>
-                </div>
-                <div class="kv">
-                  <div class="kv-label">Working Directory</div>
-                  <div class="kv-value" id="workdir-status">—</div>
-                </div>
+              <div class="env-strip">
+                <span class="env-item"><span class="env-label">HA MCP</span> <span class="env-val" id="ha-mcp-status">—</span></span>
+                <span class="env-item"><span class="env-label">Browser</span> <span class="env-val" id="browser-status">—</span></span>
+                <span class="env-item"><span class="env-label">Workdir</span> <span class="env-val" id="workdir-status">—</span></span>
+                <span class="env-item"><span class="env-label">CLI</span> <span class="env-val" id="cli-versions">—</span></span>
               </div>
             </div>
+
           </div>
         </div>
       </section>
@@ -469,7 +1339,10 @@
         status: null,
         setupOpen: false,
         fastPollTimer: null,
+        logoutConfirmUntil: 0,
+        logoutConfirmTimer: null,
       };
+
       const tabs = document.querySelectorAll(".tab");
       const panes = {
         agy: document.getElementById("pane-agy"),
@@ -481,12 +1354,22 @@
         terminal: document.getElementById("frame-terminal"),
         setup: document.getElementById("frame-agy-setup"),
       };
+
+      const signedOutView = document.getElementById("agy-signed-out-view");
+      const signedInView = document.getElementById("agy-signed-in-view");
       const setupDrawer = document.getElementById("agy-setup-drawer");
       const doneNotice = document.getElementById("agy-done-notice");
+      const errorBanner = document.getElementById("agy-error-banner");
+      const errorText = document.getElementById("agy-error-text");
+
       const btnSetup = document.getElementById("btn-agy-setup");
+      const btnSetupLabel = document.getElementById("btn-agy-setup-label");
       const btnOpenWeb = document.getElementById("btn-agy-open-web");
-      const btnRelogin = document.getElementById("btn-agy-relogin");
+      const btnResume = document.getElementById("btn-agy-resume");
       const btnPause = document.getElementById("btn-agy-pause");
+      const btnLogout = document.getElementById("btn-agy-logout");
+      const btnLogoutLabel = document.getElementById("btn-agy-logout-label");
+      const statsStrip = document.getElementById("agy-stats-strip");
 
       function setDot(id, level) {
         const el = document.getElementById(id);
@@ -494,9 +1377,45 @@
         el.className = "dot " + (level || "");
       }
 
+      function showError(msg) {
+        if (!msg) {
+          errorBanner.classList.remove("show");
+          errorText.textContent = "";
+          return;
+        }
+        errorText.textContent = msg;
+        errorBanner.classList.add("show");
+      }
+
+      function formatUptime(sec) {
+        if (typeof sec !== "number" || sec < 0) return null;
+        if (sec < 60) return "< 1m";
+        const mins = Math.floor(sec / 60);
+        if (mins < 60) return mins + "m";
+        const hrs = Math.floor(mins / 60);
+        const remMins = mins % 60;
+        if (hrs < 24) return remMins > 0 ? hrs + "h " + remMins + "m" : hrs + "h";
+        const days = Math.floor(hrs / 24);
+        const remHrs = hrs % 24;
+        return remHrs > 0 ? days + "d " + remHrs + "h" : days + "d";
+      }
+
+      function initialsFromAccount(account) {
+        const clean = (account || "").trim();
+        if (!clean) return "G";
+        const local = clean.split("@")[0].replace(/[^A-Za-z0-9._-]/g, "");
+        const parts = local.split(/[._-]+/).filter(Boolean);
+        if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+        return local.slice(0, 1).toUpperCase() || "G";
+      }
+
       function selectTab(name) {
         state.activeTab = name;
-        tabs.forEach((btn) => btn.classList.toggle("active", btn.dataset.tab === name));
+        tabs.forEach((btn) => {
+          const active = btn.dataset.tab === name;
+          btn.classList.toggle("active", active);
+          btn.setAttribute("aria-selected", active ? "true" : "false");
+        });
         Object.entries(panes).forEach(([key, pane]) => pane.classList.toggle("active", key === name));
 
         if (name === "pi" && !state.loaded.pi) {
@@ -523,14 +1442,15 @@
       function openSetupDrawer() {
         state.setupOpen = true;
         doneNotice.classList.remove("show");
+        signedOutView.classList.add("setup-active");
         setupDrawer.classList.add("open");
-        // Reload terminal iframe so it attaches cleanly to the sticky tmux agy-setup window
         frames.setup.src = "terminal/?setup=" + Date.now();
         startFastPoll();
       }
 
       function hideSetupDrawer(showSuccessNotice) {
         state.setupOpen = false;
+        signedOutView.classList.remove("setup-active");
         setupDrawer.classList.remove("open");
         frames.setup.src = "about:blank";
         stopFastPoll();
@@ -539,10 +1459,21 @@
         }
       }
 
+      function resetLogoutConfirm() {
+        state.logoutConfirmUntil = 0;
+        if (state.logoutConfirmTimer) {
+          clearTimeout(state.logoutConfirmTimer);
+          state.logoutConfirmTimer = null;
+        }
+        btnLogout.classList.remove("confirming");
+        btnLogoutLabel.textContent = "Sign out";
+      }
+
       async function launchOneClickSetup(forceLogin) {
+        showError("");
         btnSetup.disabled = true;
-        const prevText = btnSetup.textContent;
-        btnSetup.textContent = "Starting setup…";
+        const prevLabel = btnSetupLabel.textContent;
+        btnSetupLabel.textContent = "Starting setup…";
         try {
           const resp = await fetch("api/agy/setup", {
             method: "POST",
@@ -565,11 +1496,14 @@
           openSetupDrawer();
         } finally {
           btnSetup.disabled = false;
-          btnSetup.textContent = prevText;
+          btnSetupLabel.textContent = prevLabel;
         }
       }
 
       async function toggleRemoteControl(enabled) {
+        showError("");
+        btnPause.disabled = true;
+        btnResume.disabled = true;
         try {
           const resp = await fetch("api/agy/remote-control", {
             method: "POST",
@@ -582,13 +1516,134 @@
           }
         } catch (err) {
           console.error("Failed to toggle Remote Control", err);
+          showError("Could not update Remote Control state.");
+        } finally {
+          btnPause.disabled = false;
+          btnResume.disabled = false;
         }
+      }
+
+      async function handleSignOutClick() {
+        const now = Date.now();
+        if (now > state.logoutConfirmUntil) {
+          state.logoutConfirmUntil = now + 5000;
+          btnLogout.classList.add("confirming");
+          btnLogoutLabel.textContent = "Confirm sign out?";
+          state.logoutConfirmTimer = setTimeout(resetLogoutConfirm, 5000);
+          return;
+        }
+
+        resetLogoutConfirm();
+        showError("");
+        btnLogout.disabled = true;
+        btnLogoutLabel.textContent = "Signing out…";
+        try {
+          const resp = await fetch("api/agy/logout", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({}),
+          });
+          const data = await resp.json();
+          if (data.status) {
+            renderStatus(data.status);
+          }
+          if (!data.ok && data.error) {
+            showError("Sign-out failed: " + data.error);
+          } else {
+            doneNotice.classList.remove("show");
+          }
+        } catch (err) {
+          console.error("Antigravity sign-out failed", err);
+          showError("Could not reach Home Agent to sign out.");
+        } finally {
+          btnLogout.disabled = false;
+          btnLogoutLabel.textContent = "Sign out";
+        }
+      }
+
+      function renderStats(agy) {
+        const stats = agy.stats || {};
+        const items = [];
+
+        if (typeof stats.conversations_active === "number") {
+          let sub = stats.conversations_active === 0 ? "All idle" : "Running now";
+          let attn = false;
+          if (typeof stats.conversations_waiting === "number" && stats.conversations_waiting > 0) {
+            sub = stats.conversations_waiting + " waiting on you";
+            attn = true;
+          }
+          items.push({
+            label: "Open Conversations",
+            value: String(stats.conversations_active),
+            sub,
+            attn,
+          });
+        }
+
+        if (typeof stats.conversations_total === "number") {
+          items.push({
+            label: "Saved Threads",
+            value: String(stats.conversations_total),
+            sub: stats.conversations_total === 1 ? "conversation" : "conversations",
+            attn: false,
+          });
+        }
+
+        if (typeof stats.active_turns === "number") {
+          items.push({
+            label: "Active Turns",
+            value: String(stats.active_turns),
+            sub: stats.active_turns > 0 ? "In flight" : "Server idle",
+            attn: false,
+          });
+        }
+
+        const uptimeStr = formatUptime(stats.uptime_seconds);
+        if (uptimeStr) {
+          items.push({
+            label: "Remote Uptime",
+            value: uptimeStr,
+            sub: "Tunnel online",
+            attn: false,
+          });
+        }
+
+        if (items.length === 0) {
+          statsStrip.classList.add("hidden");
+          statsStrip.innerHTML = "";
+          return;
+        }
+
+        statsStrip.innerHTML = "";
+        for (const item of items) {
+          const cell = document.createElement("div");
+          cell.className = "stat-cell";
+
+          const labelEl = document.createElement("div");
+          labelEl.className = "stat-label";
+          labelEl.textContent = item.label;
+
+          const valEl = document.createElement("div");
+          valEl.className = "stat-value";
+          valEl.textContent = item.value;
+
+          const subEl = document.createElement("div");
+          subEl.className = "stat-sub" + (item.attn ? " attn" : "");
+          subEl.textContent = item.sub;
+
+          cell.appendChild(labelEl);
+          cell.appendChild(valEl);
+          cell.appendChild(subEl);
+          statsStrip.appendChild(cell);
+        }
+        statsStrip.classList.remove("hidden");
       }
 
       function renderStatus(data) {
         state.status = data;
         document.documentElement.setAttribute("data-theme", data.theme === "light" ? "light" : "dark");
-        document.getElementById("host-tag").textContent = data.hostname || "homeassistant";
+        const hostname = data.hostname || "homeassistant";
+        document.getElementById("host-tag").textContent = hostname;
 
         const pi = data.harnesses?.pi_web || {};
         const agy = data.harnesses?.antigravity || {};
@@ -599,71 +1654,76 @@
         setDot("dot-pi", piLevel);
         setDot("pi-card-dot", piLevel);
 
-        const isRunning = agy.signed_in && agy.remote_control_state === "running";
+        const signedIn = Boolean(agy.signed_in);
+        const isRunning = signedIn && agy.remote_control_state === "running";
         let agyLevel = "";
         if (isRunning) agyLevel = "ok";
-        else if (agy.remote_control_state === "awaiting_login" || agy.remote_control_state === "restarting") agyLevel = "warn";
+        else if (agy.remote_control_state === "awaiting_login" || agy.remote_control_state === "restarting" || signedIn) agyLevel = "warn";
         else if (agy.remote_control_state === "failed") agyLevel = "err";
         setDot("dot-agy", agyLevel);
         setDot("agy-card-dot", agyLevel);
         setDot("dot-term", term.state === "running" ? "ok" : "warn");
 
-        const pill = document.getElementById("agy-status-pill");
-        if (isRunning) {
-          pill.className = "pill ok";
-          pill.textContent = "Connected & Ready";
-        } else if (agy.remote_control_enabled && !agy.signed_in) {
-          pill.className = "pill warn";
-          pill.textContent = "Waiting for Google sign-in";
-        } else if (agy.signed_in) {
-          pill.className = "pill warn";
-          pill.textContent = "Signed in (paused)";
-        } else {
-          pill.className = "pill";
-          pill.textContent = "Ready for 1-click setup";
-        }
-
-        // Automatically move the embedded setup terminal to the background once connected
         if (state.setupOpen && isRunning) {
           hideSetupDrawer(true);
         }
 
-        if (isRunning) {
-          btnSetup.style.display = "none";
-          btnOpenWeb.style.display = "inline-flex";
-          btnRelogin.style.display = "inline-flex";
-          btnPause.style.display = "inline-flex";
-          document.getElementById("agy-lead").innerHTML =
-            "Antigravity Remote Control is live. Open <strong>antigravity.google.com</strong> or <strong>Antigravity Mobile</strong> to start coding on this Home Assistant server.";
-        } else {
-          btnSetup.style.display = "inline-flex";
-          btnSetup.textContent = agy.signed_in
-            ? "Start Antigravity Remote Control"
-            : "Sign in & Start Antigravity";
-          btnOpenWeb.style.display = "none";
-          btnRelogin.style.display = agy.signed_in ? "inline-flex" : "none";
+        signedOutView.classList.toggle("view-hidden", signedIn);
+        signedInView.classList.toggle("view-hidden", !signedIn);
+
+        if (signedIn) {
+          const pill = document.getElementById("agy-status-pill");
+          const pillText = document.getElementById("agy-status-text");
+          if (isRunning) {
+            pill.className = "status-badge ok";
+            pillText.textContent = "Connected & Live";
+          } else if (agy.remote_control_state === "failed") {
+            pill.className = "status-badge err";
+            pillText.textContent = "Remote Control failed";
+          } else if (agy.remote_control_enabled) {
+            pill.className = "status-badge warn";
+            pillText.textContent = "Connecting…";
+          } else {
+            pill.className = "status-badge warn";
+            pillText.textContent = "Signed in · Paused";
+          }
+
+          const account = (agy.account || "").trim();
+          const method = (agy.auth_method || "").trim();
+          document.getElementById("agy-avatar").textContent = initialsFromAccount(account || method);
+          document.getElementById("agy-account-label").textContent = account || (method ? "Signed in (" + method + ")" : "Google Account");
+          document.getElementById("agy-hostname-inline").textContent = hostname;
+
+          const activeTurns = agy.stats?.active_turns;
+          const activeConvs = agy.stats?.conversations_active;
+          document.getElementById("connected-emblem").classList.toggle(
+            "busy",
+            (typeof activeTurns === "number" && activeTurns > 0) || (typeof activeConvs === "number" && activeConvs > 0)
+          );
+
+          btnOpenWeb.style.display = isRunning ? "inline-flex" : "none";
+          btnResume.style.display = isRunning ? "none" : "inline-flex";
           btnPause.style.display = agy.remote_control_enabled ? "inline-flex" : "none";
+
+          const hubBtn = document.getElementById("btn-open-hub");
+          if (agy.hub_enabled && agy.hub_ready) {
+            hubBtn.href = "agy-hub-launch";
+            hubBtn.style.display = "inline-flex";
+          } else {
+            hubBtn.style.display = "none";
+          }
+
+          renderStats(agy);
+        } else {
+          resetLogoutConfirm();
         }
 
-        document.getElementById("agy-hostname").textContent = data.hostname || "—";
-        document.getElementById("agy-auth").textContent = agy.signed_in ? "Signed in" : "Not signed in";
-        document.getElementById("agy-rc-state").textContent = (agy.remote_control_state || "disabled").replaceAll("_", " ");
-        document.getElementById("cli-versions").textContent =
-          "agy " + (data.versions?.agy || "?") + " · pi " + (data.versions?.pi || "?");
-        document.getElementById("ha-mcp-status").textContent = data.ha_mcp_enabled ? "Enabled (agy + pi)" : "Disabled";
-        document.getElementById("gemini-key-status").textContent = data.gemini_api_key_configured ? "Configured" : "Not set (use /login)";
+        document.getElementById("ha-mcp-status").textContent = data.ha_mcp_enabled ? "enabled" : "off";
         document.getElementById("browser-status").textContent = (browser.state || "unknown").replaceAll("_", " ");
         document.getElementById("workdir-status").textContent = data.working_directory || "/homeassistant";
+        document.getElementById("cli-versions").textContent =
+          "agy " + (data.versions?.agy || "?") + " · pi " + (data.versions?.pi || "?");
 
-        const hubBtn = document.getElementById("btn-open-hub");
-        if (agy.hub_enabled && agy.hub_ready) {
-          hubBtn.href = "agy-hub-launch";
-          hubBtn.style.display = "inline-flex";
-        } else {
-          hubBtn.style.display = "none";
-        }
-
-        // Antigravity is the primary default tab; PI WEB is secondary unless explicitly configured as default_ui
         if (!state.activeTab) {
           if (data.default_ui === "terminal") selectTab("terminal");
           else if (data.default_ui === "pi_web" && pi.enabled) selectTab("pi");
@@ -685,8 +1745,9 @@
 
       tabs.forEach((btn) => btn.addEventListener("click", () => selectTab(btn.dataset.tab)));
       btnSetup.addEventListener("click", () => launchOneClickSetup(false));
-      btnRelogin.addEventListener("click", () => launchOneClickSetup(true));
+      btnResume.addEventListener("click", () => toggleRemoteControl(true));
       btnPause.addEventListener("click", () => toggleRemoteControl(false));
+      btnLogout.addEventListener("click", handleSignOutClick);
       document.getElementById("btn-hide-setup").addEventListener("click", () => hideSetupDrawer(false));
       document.getElementById("btn-switch-pi").addEventListener("click", () => selectTab("pi"));
       document.getElementById("btn-refresh").addEventListener("click", refresh);

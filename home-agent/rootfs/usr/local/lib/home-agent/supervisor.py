@@ -23,6 +23,103 @@ LOG = logging.getLogger("home-agent.supervisor")
 HUB_TOKEN_RE = re.compile(r"http://(?:localhost|127\.0\.0\.1):(\d+)/#t=([A-Za-z0-9_-]+)")
 
 
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+SIGNED_IN_AS_PARENS_RE = re.compile(r"(?i)signed in as[:\s]+(.+?)\s*\(([^()]+)\)\s*\.?$")
+SIGNED_IN_AS_RE = re.compile(r"(?i)(?:signed in as|authenticated as)[:\s]+([^\s(][^\r\n]*?)\s*\.?$")
+SIGNED_IN_METHOD_RE = re.compile(r"(?i)signed in\s*\(([^()]+)\)\s*\.?$")
+ACTIVE_TURNS_RE = re.compile(r"(?i)^\s*active turns:\s*(\d+)\b")
+SERVER_STATUS_RE = re.compile(r"(?i)^\s*status:\s*([a-z0-9_-]+)")
+
+
+def _strip_ansi(text: str) -> str:
+    return ANSI_RE.sub("", text)
+
+
+def parse_agy_login_status(text: str) -> tuple[str, str]:
+    """Extract (account, auth_method) from `agy login --status` output if present."""
+    clean = _strip_ansi(text or "")
+    for raw_line in clean.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        m = SIGNED_IN_AS_PARENS_RE.search(line)
+        if m:
+            return m.group(1).strip(), m.group(2).strip()
+        m = SIGNED_IN_AS_RE.search(line)
+        if m:
+            return m.group(1).strip(), ""
+        m = SIGNED_IN_METHOD_RE.search(line)
+        if m:
+            return "", m.group(1).strip()
+    return "", ""
+
+
+def parse_agy_conversations(text: str) -> dict[str, int] | None:
+    """Parse `agy conversations list --limit 0` into conversation counts."""
+    clean = _strip_ansi(text or "")
+    lowered = clean.lower()
+    if "no saved conversations found" in lowered:
+        return {"total": 0, "active": 0, "waiting": 0}
+
+    lines = clean.splitlines()
+    header_idx = -1
+    status_start = -1
+    title_start = -1
+    for i, line in enumerate(lines):
+        if re.search(r"\bID\b", line) and re.search(r"\bSTATUS\b", line):
+            header_idx = i
+            status_start = line.find("STATUS")
+            title_start = line.find("TITLE")
+            break
+    if header_idx < 0:
+        return None
+
+    total = 0
+    active = 0
+    waiting = 0
+    for raw_line in lines[header_idx + 1 :]:
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        if set(stripped) <= {"-", "─", "═", " "}:
+            continue
+        lower = stripped.lower()
+        if lower.startswith(("total", "showing ", "run ")):
+            continue
+        # Data rows start with a conversation ID token
+        first_token = stripped.split(None, 1)[0]
+        if len(first_token) < 4:
+            continue
+        total += 1
+        status_cell = ""
+        if status_start >= 0 and len(raw_line) > status_start:
+            end = title_start if title_start > status_start else len(raw_line)
+            status_cell = raw_line[status_start:end].strip().lower()
+        else:
+            status_cell = lower
+        if "waiting" in status_cell:
+            waiting += 1
+            active += 1
+        elif "running" in status_cell or "active" in status_cell:
+            active += 1
+
+    return {"total": total, "active": active, "waiting": waiting}
+
+
+def parse_agy_server_status(text: str) -> dict[str, Any]:
+    """Parse `agy server status` output for server state and active turns."""
+    clean = _strip_ansi(text or "")
+    result: dict[str, Any] = {}
+    for line in clean.splitlines():
+        m_status = SERVER_STATUS_RE.match(line)
+        if m_status:
+            result["server_status"] = m_status.group(1).lower()
+        m_turns = ACTIVE_TURNS_RE.match(line)
+        if m_turns:
+            result["active_turns"] = int(m_turns.group(1))
+    return result
+
+
 def probe_version(cmd: list[str], timeout: float = 10.0) -> str:
     try:
         res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
@@ -35,7 +132,8 @@ def probe_version(cmd: list[str], timeout: float = 10.0) -> str:
     return "unavailable"
 
 
-def check_agy_signed_in(env: dict[str, str], timeout: float = 10.0) -> bool:
+def probe_agy_auth(env: dict[str, str], timeout: float = 10.0) -> dict[str, Any]:
+    """Check Antigravity CLI sign-in status and parse account info if printed."""
     try:
         res = subprocess.run(
             ["agy", "login", "--status"],
@@ -45,9 +143,61 @@ def check_agy_signed_in(env: dict[str, str], timeout: float = 10.0) -> bool:
             timeout=timeout,
             check=False,
         )
-        return res.returncode == 0
+        if res.returncode == 0:
+            account, auth_method = parse_agy_login_status((res.stdout or "") + "\n" + (res.stderr or ""))
+            return {"signed_in": True, "account": account, "auth_method": auth_method}
     except Exception:
-        return False
+        pass
+    return {"signed_in": False, "account": "", "auth_method": ""}
+
+
+def check_agy_signed_in(env: dict[str, str], timeout: float = 10.0) -> bool:
+    return bool(probe_agy_auth(env, timeout=timeout)["signed_in"])
+
+
+def probe_agy_stats(env: dict[str, str], timeout: float = 6.0) -> dict[str, Any]:
+    """Collect directly available Antigravity conversation and server stats."""
+    stats: dict[str, Any] = {
+        "conversations_total": None,
+        "conversations_active": None,
+        "conversations_waiting": None,
+        "active_turns": None,
+    }
+    try:
+        res = subprocess.run(
+            ["agy", "conversations", "list", "--limit", "0", "--sort", "age"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        if res.returncode == 0:
+            parsed = parse_agy_conversations((res.stdout or "") + "\n" + (res.stderr or ""))
+            if parsed is not None:
+                stats["conversations_total"] = parsed["total"]
+                stats["conversations_active"] = parsed["active"]
+                stats["conversations_waiting"] = parsed["waiting"]
+    except Exception:
+        pass
+
+    try:
+        res = subprocess.run(
+            ["agy", "server", "status"],
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+        if res.returncode == 0:
+            srv = parse_agy_server_status((res.stdout or "") + "\n" + (res.stderr or ""))
+            if "active_turns" in srv:
+                stats["active_turns"] = srv["active_turns"]
+    except Exception:
+        pass
+
+    return stats
 
 
 def stop_tmux_sessions(grace_s: float = 4.0) -> None:
@@ -250,7 +400,17 @@ class HomeAgentSupervisor:
         self.pi_version = probe_version(["pi", "--version"])
 
         self.agy_signed_in = False
+        self.agy_account = ""
+        self.agy_auth_method = ""
+        self.agy_stats: dict[str, Any] = {
+            "conversations_total": None,
+            "conversations_active": None,
+            "conversations_waiting": None,
+            "active_turns": None,
+        }
         self.agy_last_auth_check = 0.0
+        self.agy_last_stats_check = 0.0
+        self._agy_stats_probing = False
         self._agy_fast_poll_until = 0.0
         self.agy_hub_ready = False
         self._agy_hub_token = ""
@@ -291,6 +451,28 @@ class HomeAgentSupervisor:
             )
         return self.agy_rc_proc
 
+    def _empty_agy_stats(self) -> dict[str, Any]:
+        return {
+            "conversations_total": None,
+            "conversations_active": None,
+            "conversations_waiting": None,
+            "active_turns": None,
+        }
+
+    def _apply_agy_auth_locked(self, auth: dict[str, Any], now: float) -> tuple[bool, bool]:
+        prev = self.agy_signed_in
+        signed_in = bool(auth.get("signed_in"))
+        self.agy_signed_in = signed_in
+        self.agy_account = str(auth.get("account") or "") if signed_in else ""
+        self.agy_auth_method = str(auth.get("auth_method") or "") if signed_in else ""
+        self.agy_last_auth_check = now
+        if not signed_in:
+            self.agy_stats = self._empty_agy_stats()
+            self.agy_last_stats_check = 0.0
+        elif not prev:
+            self.agy_last_stats_check = 0.0
+        return prev, signed_in
+
     def set_agy_remote_enabled(self, enabled: bool) -> dict[str, Any]:
         """Enable or disable Antigravity Remote Control at runtime and persist across restarts."""
         try:
@@ -298,12 +480,11 @@ class HomeAgentSupervisor:
         except OSError as exc:
             LOG.warning("Could not persist agy-remote-control state: %s", exc)
 
-        signed_in = check_agy_signed_in(self.base_env)
+        auth = probe_agy_auth(self.base_env)
         now = time.monotonic()
         with self.lock:
             self.agy_remote_enabled = bool(enabled)
-            self.agy_signed_in = signed_in
-            self.agy_last_auth_check = now
+            _, signed_in = self._apply_agy_auth_locked(auth, now)
             if enabled:
                 self._agy_fast_poll_until = max(self._agy_fast_poll_until, now + 300.0)
                 proc = self._ensure_agy_rc_proc()
@@ -316,9 +497,64 @@ class HomeAgentSupervisor:
                 self.agy_rc_proc.stop()
         return self.status_snapshot()
 
+    def sign_out_agy(self) -> dict[str, Any]:
+        """Sign out of Google Antigravity, stop Remote Control, and clear cached auth/stats."""
+        try:
+            write_json_atomic(self._agy_rc_state_file, {"enabled": False}, mode=0o600)
+        except OSError as exc:
+            LOG.warning("Could not persist agy-remote-control state on sign-out: %s", exc)
+
+        with self.lock:
+            self.agy_remote_enabled = False
+            self._agy_fast_poll_until = 0.0
+            rc_proc = self.agy_rc_proc
+
+        if rc_proc is not None:
+            rc_proc.stop(grace_s=4.0)
+
+        try:
+            subprocess.run(
+                ["tmux", "kill-window", "-t", "home-agent:agy-setup"],
+                env=self.base_env,
+                capture_output=True,
+                timeout=3.0,
+                check=False,
+            )
+        except Exception:
+            pass
+
+        err_msg = ""
+        try:
+            res = subprocess.run(
+                ["agy", "logout"],
+                env=self.base_env,
+                capture_output=True,
+                text=True,
+                timeout=15.0,
+                check=False,
+            )
+            if res.returncode != 0:
+                detail = (res.stderr or res.stdout or "").strip()
+                err_msg = detail[:200] if detail else f"agy logout exited with code {res.returncode}"
+        except Exception as exc:
+            err_msg = str(exc)
+
+        auth = probe_agy_auth(self.base_env)
+        now = time.monotonic()
+        with self.lock:
+            self._apply_agy_auth_locked(auth, now)
+            signed_out = not self.agy_signed_in
+
+        return {
+            "ok": signed_out,
+            "signed_out": signed_out,
+            "error": "" if signed_out else (err_msg or "Still signed in after logout"),
+            "status": self.status_snapshot(),
+        }
+
     def trigger_agy_setup(self, *, force_login: bool = False) -> dict[str, Any]:
         """One-click Antigravity setup: opt in to Remote Control and launch sticky tmux login if needed."""
-        signed_in = check_agy_signed_in(self.base_env)
+        auth = probe_agy_auth(self.base_env)
         now = time.monotonic()
         try:
             write_json_atomic(self._agy_rc_state_file, {"enabled": True}, mode=0o600)
@@ -327,8 +563,7 @@ class HomeAgentSupervisor:
 
         with self.lock:
             self.agy_remote_enabled = True
-            self.agy_signed_in = signed_in
-            self.agy_last_auth_check = now
+            _, signed_in = self._apply_agy_auth_locked(auth, now)
             self._agy_fast_poll_until = now + 300.0
             proc = self._ensure_agy_rc_proc()
             proc.tripped = False
@@ -440,7 +675,7 @@ class HomeAgentSupervisor:
 
     def _ttyd_cmd(self) -> list[str]:
         theme_json = (
-            '{"background":"#0f172a","foreground":"#e2e8f0","cursor":"#38bdf8"}'
+            '{"background":"#0b1120","foreground":"#e2e8f0","cursor":"#38bdf8"}'
             if self.options.terminal_theme == "dark"
             else '{"background":"#ffffff","foreground":"#0f172a","cursor":"#0284c7"}'
         )
@@ -517,15 +752,21 @@ class HomeAgentSupervisor:
         with self.lock:
             svc_map = {svc.name: svc.state() for svc in self.services}
             rc_state = "disabled"
+            rc_uptime_s: int | None = None
             if self.agy_remote_enabled:
                 if not self.agy_signed_in:
                     rc_state = "awaiting_login"
                 elif self.agy_rc_proc is not None:
                     rc_state = self.agy_rc_proc.state()
+                    if self.agy_rc_proc.running and self.agy_rc_proc.started_at > 0:
+                        rc_uptime_s = max(0, int(time.monotonic() - self.agy_rc_proc.started_at))
 
             hub_state = "disabled"
             if self.options.enable_agy_hub:
                 hub_state = self.agy_hub_proc.state() if self.agy_hub_proc else "stopped"
+
+            stats_payload = dict(self.agy_stats)
+            stats_payload["uptime_seconds"] = rc_uptime_s
 
             return {
                 "app_version": self.app_version,
@@ -545,12 +786,15 @@ class HomeAgentSupervisor:
                     },
                     "antigravity": {
                         "signed_in": self.agy_signed_in,
+                        "account": self.agy_account,
+                        "auth_method": self.agy_auth_method,
                         "remote_control_enabled": self.agy_remote_enabled,
                         "remote_control_state": rc_state,
                         "remote_url": "https://antigravity.google.com",
                         "hub_enabled": self.options.enable_agy_hub,
                         "hub_state": hub_state,
                         "hub_ready": self.agy_hub_ready,
+                        "stats": stats_payload,
                     },
                     "terminal": {
                         "state": svc_map.get("ttyd", "stopped"),
@@ -631,6 +875,11 @@ class HomeAgentSupervisor:
                     self._send_json(200, {"ok": True, "status": snap})
                     return
 
+                if path == "/api/agy/logout":
+                    result = supervisor.sign_out_agy()
+                    self._send_json(200, result)
+                    return
+
                 self.send_response(404)
                 self.end_headers()
 
@@ -642,6 +891,27 @@ class HomeAgentSupervisor:
         thread.start()
         LOG.info("Status/health API listening on 127.0.0.1:8098")
 
+    def _maybe_probe_agy_stats(self, now: float) -> None:
+        with self.lock:
+            if not self.agy_signed_in or self._agy_stats_probing:
+                return
+            if self.agy_last_stats_check > 0.0 and now - self.agy_last_stats_check < 15.0:
+                return
+            self._agy_stats_probing = True
+            self.agy_last_stats_check = now
+
+        def _probe() -> None:
+            try:
+                stats = probe_agy_stats(self.base_env)
+                with self.lock:
+                    if self.agy_signed_in:
+                        self.agy_stats = stats
+            finally:
+                with self.lock:
+                    self._agy_stats_probing = False
+
+        threading.Thread(target=_probe, name="agy-stats-probe", daemon=True).start()
+
     def _tick_agy(self, now: float) -> None:
         if self.agy_hub_proc is not None:
             self.agy_hub_proc.tick(now)
@@ -649,11 +919,9 @@ class HomeAgentSupervisor:
         fast_poll = now < self._agy_fast_poll_until and not self.agy_signed_in
         check_interval = 2.0 if fast_poll else (60.0 if self.agy_signed_in else 15.0)
         if now - self.agy_last_auth_check >= check_interval:
-            signed_in = check_agy_signed_in(self.base_env)
+            auth = probe_agy_auth(self.base_env)
             with self.lock:
-                prev = self.agy_signed_in
-                self.agy_signed_in = signed_in
-                self.agy_last_auth_check = now
+                prev, signed_in = self._apply_agy_auth_locked(auth, now)
                 remote_enabled = self.agy_remote_enabled
             if remote_enabled:
                 if signed_in and not prev:
@@ -669,6 +937,9 @@ class HomeAgentSupervisor:
 
         if self.agy_remote_enabled and self.agy_signed_in:
             self._ensure_agy_rc_proc().tick(now)
+
+        if self.agy_signed_in:
+            self._maybe_probe_agy_stats(now)
 
     def _tick_browser(self, now: float) -> None:
         if now - self.browser_last_check < 30.0:

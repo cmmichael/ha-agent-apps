@@ -489,6 +489,10 @@ http {{
             index index.html;
             add_header Cache-Control "no-store";
         }}
+        location ^~ /assets/ {{
+            alias {ui_root}/assets/;
+            add_header Cache-Control "public, max-age=3600";
+        }}
 {root_block}
 {pi_web_block}
 {agy_hub_block}

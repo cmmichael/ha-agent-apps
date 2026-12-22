@@ -94,6 +94,9 @@ def main(argv: list[str]) -> int:
 
         root_body = wait_for_200(name, "/", deadline)
         assert "Home Agent" in root_body, "Switcher UI did not load at /"
+        assert "assets/home-agent-logo.png" in root_body, "Home Agent logo reference missing in UI HTML"
+        logo_code, _ = container_curl(name, "/assets/home-agent-logo.png")
+        assert logo_code == 200, f"Home Agent UI logo /assets/home-agent-logo.png returned HTTP {logo_code}"
 
         term_body = wait_for_200(name, "/terminal/", deadline)
         assert "<html" in term_body.lower(), "Terminal did not return HTML at /terminal/"
@@ -124,9 +127,11 @@ def main(argv: list[str]) -> int:
         assert status["harnesses"]["pi_web"]["sessiond"] == "running", status
         assert status["harnesses"]["pi_web"]["server"] == "running", status
         assert status["harnesses"]["terminal"]["state"] == "running", status
-        assert status["harnesses"]["antigravity"]["remote_control_enabled"] is False, status
-        assert status["harnesses"]["antigravity"]["remote_control_state"] == "disabled", status
-        assert "hub_path" not in status["harnesses"]["antigravity"], status
+        agy_status = status["harnesses"]["antigravity"]
+        assert agy_status["remote_control_enabled"] is False, status
+        assert agy_status["remote_control_state"] == "disabled", status
+        assert "account" in agy_status and "stats" in agy_status, status
+        assert "hub_path" not in agy_status, status
         assert "browser" in status and "state" in status["browser"], status
 
         # 5. Verify agy CLI subcommands & MCP registration are real inside the container
@@ -227,6 +232,19 @@ def main(argv: list[str]) -> int:
         ).stdout
         pause_resp = json.loads(pause_raw)
         assert pause_resp["status"]["harnesses"]["antigravity"]["remote_control_enabled"] is False, pause_resp
+
+        logout_raw = exec_in_container(
+            name,
+            [
+                "curl", "-sf", "-X", "POST",
+                "-H", "Content-Type: application/json",
+                "-d", "{}",
+                "http://127.0.0.1:8099/api/agy/logout",
+            ],
+        ).stdout
+        logout_resp = json.loads(logout_raw)
+        assert logout_resp["signed_out"] is True, logout_resp
+        assert logout_resp["status"]["harnesses"]["antigravity"]["remote_control_enabled"] is False, logout_resp
 
         print("[OK] Hardened Docker smoke test passed:")
         if args.apparmor:

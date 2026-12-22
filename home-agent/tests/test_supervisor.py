@@ -12,10 +12,55 @@ sys.path.insert(0, str(ROOTFS / "usr/local/lib/home-agent"))
 
 from config import AppOptions  # noqa: E402
 from provision import RuntimePaths  # noqa: E402
-from supervisor import HomeAgentSupervisor, ManagedProcess  # noqa: E402
+from supervisor import (  # noqa: E402
+    HomeAgentSupervisor,
+    ManagedProcess,
+    parse_agy_conversations,
+    parse_agy_login_status,
+    parse_agy_server_status,
+)
 
 
 class TestSupervisor(unittest.TestCase):
+    def test_parse_agy_login_status_extracts_account_and_method(self) -> None:
+        self.assertEqual(
+            parse_agy_login_status("Signed in as alex@example.com (Google OAuth).\n"),
+            ("alex@example.com", "Google OAuth"),
+        )
+        self.assertEqual(
+            parse_agy_login_status("\x1b[32mSigned in as alex@example.com.\x1b[0m"),
+            ("alex@example.com", ""),
+        )
+        self.assertEqual(
+            parse_agy_login_status("Signed in (Gemini API key)."),
+            ("", "Gemini API key"),
+        )
+        self.assertEqual(parse_agy_login_status("Error: not signed in"), ("", ""))
+
+    def test_parse_agy_conversations_and_server_status(self) -> None:
+        self.assertEqual(
+            parse_agy_conversations("No saved conversations found.\n"),
+            {"total": 0, "active": 0, "waiting": 0},
+        )
+        sample = (
+            "ID        SIZE   MODIFIED  STATUS                        TITLE\n"
+            "conv-001  12 KB  2m ago    running, waiting for approval Fix kitchen lights\n"
+            "conv-002  48 KB  5m ago    running                       Dashboard check\n"
+            "conv-003  90 KB  2d ago    idle                          Old automation\n"
+        )
+        self.assertEqual(
+            parse_agy_conversations(sample),
+            {"total": 3, "active": 2, "waiting": 1},
+        )
+        self.assertEqual(
+            parse_agy_server_status("Status: running\nActive turns: 2\n"),
+            {"server_status": "running", "active_turns": 2},
+        )
+        self.assertEqual(
+            parse_agy_server_status("Status: inactive\n"),
+            {"server_status": "inactive"},
+        )
+
     def test_managed_process_starts_and_stops_cleanly(self) -> None:
         proc = ManagedProcess("sleeper", [sys.executable, "-c", "import time; time.sleep(30)"])
         proc.start()
@@ -98,7 +143,8 @@ class TestSupervisor(unittest.TestCase):
             self.assertTrue(snap["gemini_api_key_configured"])
             self.assertNotIn("AIzaSySecretKey", str(snap))
 
-    def test_one_click_agy_setup_persists_opt_in_and_can_pause(self) -> None:
+    def test_one_click_agy_setup_persists_opt_in_and_can_pause_and_sign_out(self) -> None:
+        import subprocess
         from unittest import mock
 
         with tempfile.TemporaryDirectory() as tmp:
@@ -110,7 +156,8 @@ class TestSupervisor(unittest.TestCase):
             sup = HomeAgentSupervisor(AppOptions(enable_agy_remote_control=False), paths, pathlib.Path(tmp) / "nginx.conf")
             self.assertFalse(sup.status_snapshot()["harnesses"]["antigravity"]["remote_control_enabled"])
 
-            with mock.patch("supervisor.check_agy_signed_in", return_value=False), mock.patch.object(
+            signed_out_auth = {"signed_in": False, "account": "", "auth_method": ""}
+            with mock.patch("supervisor.probe_agy_auth", return_value=signed_out_auth), mock.patch.object(
                 sup, "_launch_sticky_agy_setup_tmux", return_value=True
             ) as mock_tmux:
                 res = sup.trigger_agy_setup()
@@ -126,10 +173,25 @@ class TestSupervisor(unittest.TestCase):
             self.assertTrue(sup2.agy_remote_enabled)
 
             # Pausing disables Remote Control and persists disabled state
-            with mock.patch("supervisor.check_agy_signed_in", return_value=False):
+            with mock.patch("supervisor.probe_agy_auth", return_value=signed_out_auth):
                 paused = sup2.set_agy_remote_enabled(False)
             self.assertFalse(paused["harnesses"]["antigravity"]["remote_control_enabled"])
             self.assertEqual(paused["harnesses"]["antigravity"]["remote_control_state"], "disabled")
+
+            # Sign out clears account, stats, and disables remote control
+            sup2.agy_signed_in = True
+            sup2.agy_account = "alex@example.com"
+            sup2.agy_stats["conversations_total"] = 5
+            ok_proc = subprocess.CompletedProcess(args=["agy", "logout"], returncode=0, stdout="", stderr="")
+            with mock.patch("supervisor.subprocess.run", return_value=ok_proc), mock.patch(
+                "supervisor.probe_agy_auth", return_value=signed_out_auth
+            ):
+                out = sup2.sign_out_agy()
+            self.assertTrue(out["ok"])
+            self.assertTrue(out["signed_out"])
+            self.assertEqual(out["status"]["harnesses"]["antigravity"]["account"], "")
+            self.assertIsNone(out["status"]["harnesses"]["antigravity"]["stats"]["conversations_total"])
+            self.assertFalse(out["status"]["harnesses"]["antigravity"]["remote_control_enabled"])
 
 
 if __name__ == "__main__":
