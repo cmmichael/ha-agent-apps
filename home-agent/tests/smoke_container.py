@@ -2,16 +2,19 @@
 """Live Docker smoke test for the Home Agent container image.
 
 Verifies:
-1. Ingress IP firewall: non-Ingress host-bridge requests to :8099 receive 403 Forbidden.
-2. Loopback requests (matching Supervisor Ingress path): /healthz, /, /pi/, /terminal/, /api/status return 200.
-3. PI WEB Ingress path safety: asset URLs in /pi/ HTML are relative (never leading '/') and load with 200 under /pi/.
-4. Antigravity CLI (agy): --help, login --status, server run --help, and mcp list (homeassistant) all work.
-5. Pi Coding Agent (pi): pi mcp list reads ~/.pi/agent/mcp.json and lists homeassistant.
-6. Companion CLIs: gh and ha are installed and runnable.
+1. Optional AppArmor enforcement (`--apparmor home-agent`): confirms `/proc/1/attr/current`
+   is in enforce mode and writes to `/usr/local/bin` are denied.
+2. Ingress IP firewall: non-Ingress host-bridge requests to :8099 receive 403 Forbidden.
+3. Loopback requests (matching Supervisor Ingress path): /healthz, /, /pi/, /terminal/, /api/status return 200.
+4. PI WEB Ingress path safety: asset URLs in /pi/ HTML are relative (never leading '/') and load with 200 under /pi/.
+5. Antigravity CLI (agy): --help, login --status, server run --help, and mcp list (homeassistant) all work.
+6. Pi Coding Agent (pi): pi mcp list reads ~/.pi/agent/mcp.json and lists homeassistant.
+7. Companion CLIs: gh and ha are installed and runnable.
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import re
 import subprocess
@@ -57,16 +60,33 @@ def wait_for_200(name: str, path: str, deadline: float) -> str:
 
 
 def main(argv: list[str]) -> int:
-    image = argv[1] if len(argv) > 1 else "ha-agent-apps/home-agent:dev"
+    parser = argparse.ArgumentParser(description="Live Docker smoke test for Home Agent.")
+    parser.add_argument("image", nargs="?", default="ha-agent-apps/home-agent:dev")
+    parser.add_argument("--apparmor", default="", help="Optional AppArmor profile name to enforce on the container")
+    args = parser.parse_args(argv[1:])
+
     name = f"home-agent-smoke-{int(time.time())}"
     host_port = 18099
 
-    subprocess.run(
-        ["docker", "run", "-d", "--rm", "--name", name, "-p", f"127.0.0.1:{host_port}:8099", image],
-        check=True,
-    )
+    run_cmd = ["docker", "run", "-d", "--rm", "--name", name, "-p", f"127.0.0.1:{host_port}:8099"]
+    if args.apparmor:
+        run_cmd.extend(["--security-opt", f"apparmor={args.apparmor}"])
+    run_cmd.append(args.image)
+
+    subprocess.run(run_cmd, check=True)
     try:
         deadline = time.monotonic() + 60.0
+
+        # 0. Verify AppArmor enforcement if requested
+        if args.apparmor:
+            attr = exec_in_container(name, ["cat", "/proc/1/attr/current"]).stdout.strip()
+            expected_attr = f"{args.apparmor} (enforce)"
+            assert attr == expected_attr, f"Expected AppArmor '{expected_attr}', got '{attr}'"
+            # Confirm /usr/local/bin is read-only under AppArmor
+            tamper = exec_in_container(
+                name, ["bash", "-c", "touch /usr/local/bin/.apparmor-write-test"], check=False
+            )
+            assert tamper.returncode != 0, "Expected AppArmor to deny writes to /usr/local/bin"
 
         # 1. Core loopback routes (same nginx allow path as Supervisor 172.30.32.2)
         health_body = wait_for_200(name, "/healthz", deadline)
@@ -131,6 +151,8 @@ def main(argv: list[str]) -> int:
         exec_in_container(name, ["ha", "--help"])
 
         print("[OK] Hardened Docker smoke test passed:")
+        if args.apparmor:
+            print(f"     AppArmor enforced: {args.apparmor} (enforce)")
         print(f"     PI WEB relative assets verified: {asset_refs}")
         print(json.dumps(status, indent=2))
         return 0

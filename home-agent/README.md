@@ -13,7 +13,7 @@ Run **Google Antigravity (`agy`)** and **Pi Coding Agent (`pi` + `PI WEB`)** ins
   - Ingress port `8099` is restricted in nginx strictly to Home Assistant Supervisor (`172.30.32.2`) and loopback (`127.0.0.1` / `::1`) — other Apps on the container network receive `403 Forbidden`.
   - Antigravity Remote Control is **off by default**, and `agy_default_mode` defaults to **`default`** (interactive confirmation before edits/commands).
   - Credentials and daemon state live in `/data/state/` (separate from `/homeassistant/`). `$SUPERVISOR_TOKEN` is injected at runtime by `ha-mcp-launch` and never written to disk.
-  - Binary downloads (`node`, `ttyd`, `ha`) are SHA-256 verified, and `pi-coding-agent`, `pi-web`, and `hass-mcp` are pinned to exact versions.
+  - Binary downloads (`node`, `ttyd`, `ha`, and `agy`) are pinned to immutable versions with SHA-256 / SHA-512 verification (no remote install scripts), and `pi-coding-agent`, `pi-web`, and `hass-mcp` are pinned to exact versions.
 
 ## Quick Start
 
@@ -33,5 +33,6 @@ Run **Google Antigravity (`agy`)** and **Pi Coding Agent (`pi` + `PI WEB`)** ins
 
 ## Current Verification Status (v0.1.0)
 
-- **Verified in CI (`amd64`):** Home Assistant App linter (`action-addon-linter`), `hadolint`, manifest/translation parity, 20 unit/integration tests, and a live Docker container smoke test verifying the `403` non-Ingress IP firewall, `/healthz`, PI WEB relative asset loading under `/pi/`, `agy` CLI subcommands & MCP registration, `pi mcp list`, `gh`, and `ha`.
-- **Not yet verified in CI:** Live Home Assistant OS Supervisor + AppArmor enforcement (CI runs plain Docker without Supervisor AppArmor) and `aarch64` runtime smoke tests (multi-arch checksums are configured in `Dockerfile` and `build.yaml`, but CI currently builds `amd64`). Note that `agy` self-updates do not persist across container recreates; rebuild/update the App to refresh `agy`.
+- **Verified in CI (`amd64` + enforced AppArmor):** Home Assistant App linter (`action-addon-linter`), `hadolint`, manifest/translation parity, 21 unit/integration tests, and a live Docker container smoke test running with `apparmor=home-agent` enforced (zero unexpected kernel denials), verifying `/usr/local/bin` write denial, `403` non-Ingress IP firewall, `/healthz`, PI WEB relative asset loading under `/pi/`, `agy` CLI subcommands & MCP registration, `pi mcp list`, `gh`, and `ha`.
+- **Verified in CI (`aarch64`):** Full `linux/arm64` Docker Buildx build verifying all `aarch64` SHA-256/SHA-512 checksums, `node-pty` native compilation, `pi --version`, and `agy --version`.
+- **Not yet verified in CI:** Live authenticated `agy login --no-browser` → `agy --remote-control server run` end-to-end handoff and live Home Assistant OS Supervisor Ingress iframe session (requires a real HA OS instance and Google account). Note that `agy` is pinned read-only in `/usr/local/bin` under AppArmor; update the App to upgrade `agy`.

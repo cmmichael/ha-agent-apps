@@ -10,11 +10,44 @@ permissions:
   contents: read
 
 jobs:
-  smoke:
-    name: Build & smoke-test home-agent (amd64)
+  smoke-amd64:
+    name: Build & smoke-test home-agent (amd64 + AppArmor)
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v5
-      - name: Build image and run live container smoke test
-        run: make docker-smoke
+      - name: Load Home Agent AppArmor profile
+        run: |
+          sudo apparmor_parser -r -W home-agent/apparmor.txt
+          sudo aa-status | grep -F "home-agent"
+      - name: Build amd64 image
+        run: make docker-build
+      - name: Run live container smoke test under enforced AppArmor
+        run: python3 home-agent/tests/smoke_container.py --apparmor home-agent ha-agent-apps/home-agent:dev
+      - name: Check kernel log for unexpected AppArmor denials
+        run: |
+          # Ignore our intentional .apparmor-write-test probe in smoke_container.py
+          DENIALS=$(sudo dmesg | grep 'apparmor="DENIED"' | grep 'profile="home-agent"' | grep -v '\.apparmor-write-test' || true)
+          if [ -n "$DENIALS" ]; then
+            echo "Unexpected AppArmor denials detected:" >&2
+            echo "$DENIALS" >&2
+            exit 1
+          fi
+          echo "[OK] Zero unexpected AppArmor denials"
+
+  build-aarch64:
+    name: Build home-agent (aarch64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+      - name: Build aarch64 image (verifies arm64 checksums, node-pty, pi, and agy)
+        run: |
+          docker buildx build \
+            --platform linux/arm64 \
+            --build-arg BUILD_FROM=ghcr.io/home-assistant/aarch64-base-debian:trixie \
+            --build-arg BUILD_ARCH=aarch64 \
+            --build-arg BUILD_VERSION=ci-arm64 \
+            ./home-agent

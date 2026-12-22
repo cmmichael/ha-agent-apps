@@ -23,6 +23,10 @@ ARG HASS_MCP_VERSION=0.6.0
 ARG PI_CODING_AGENT_VERSION=1.11.0
 ARG PI_WEB_VERSION=1.202612.5
 
+ARG AGY_BUILD=1.6.1-5833254750781440
+ARG AGY_SHA512_AMD64=30b9f46b8d3574f6b264ea4599d98ef026e32b46e0bcb1605221d8e2796968adf7ab5e5fafefde73719bca5fc3cc481fdc2716061d0463c76961533e3ebcf2c0
+ARG AGY_SHA512_AARCH64=285b61051acd1d6ff45caf837e7ec8c967fd19ebaae3f9f497f1e1518d90c7eed0cff59a5d210d59f52488655868e405f4fef4cd3d9c9908cd7288edf75cd474
+
 LABEL maintainer="cmmichael" \
       org.opencontainers.image.title="Home Agent for Home Assistant" \
       org.opencontainers.image.description="Google Antigravity (agy) and Pi Coding Agent (pi + PI WEB) with remote multi-session UIs" \
@@ -119,12 +123,19 @@ RUN npm install -g --no-fund --no-audit --ignore-scripts \
     && rm -rf /root/.npm /tmp/* \
     && pi --version
 
-# Install Google Antigravity CLI (`agy`) via official installer (verifies release SHA-256 manifest)
+# Install pinned Google Antigravity CLI (`agy`) with SHA-512 verification (no remote install script)
 RUN set -eu; \
-    curl -fsSL --retry 5 --retry-delay 2 https://antigravity.google/cli/install.sh -o /tmp/agy-install.sh; \
-    bash /tmp/agy-install.sh -d /usr/local/bin; \
-    rm -f /tmp/agy-install.sh; \
+    case "${BUILD_ARCH}" in \
+        amd64) AGY_URL="https://storage.googleapis.com/antigravity-public/antigravity-cli/${AGY_BUILD}/linux-x64/cli_linux_x64.tar.gz"; AGY_SHA="${AGY_SHA512_AMD64}" ;; \
+        aarch64) AGY_URL="https://storage.googleapis.com/antigravity-public/antigravity-cli/${AGY_BUILD}/linux-arm/cli_linux_arm64.tar.gz"; AGY_SHA="${AGY_SHA512_AARCH64}" ;; \
+        *) echo "Unsupported BUILD_ARCH: ${BUILD_ARCH}" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL --retry 5 --retry-delay 2 "${AGY_URL}" -o /tmp/agy.tar.gz; \
+    echo "${AGY_SHA}  /tmp/agy.tar.gz" | sha512sum -c -; \
+    tar -xzf /tmp/agy.tar.gz -C /tmp antigravity; \
+    mv /tmp/antigravity /usr/local/bin/agy; \
     chmod 0755 /usr/local/bin/agy; \
+    rm -f /tmp/agy.tar.gz; \
     agy --version
 
 # Copy clean-room Home Agent runtime, switcher UI, and tooling
