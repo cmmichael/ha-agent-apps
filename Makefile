@@ -2,7 +2,7 @@ PYTHON ?= python3
 ARCH ?= amd64
 IMAGE_TAG ?= ha-agent-apps/home-agent:dev
 
-.PHONY: test lint manifest-check shell-check docker-build docker-smoke
+.PHONY: test lint manifest-check shell-check hygiene-check docker-build docker-smoke
 
 test:
 	$(PYTHON) -m unittest discover -s home-agent/tests -p "test_*.py" -v
@@ -18,7 +18,10 @@ shell-check:
 		shellcheck home-agent/rootfs/usr/local/bin/ha-mcp-launch home-agent/rootfs/usr/local/bin/home-agent-shell; \
 	fi
 
-lint: manifest-check shell-check
+hygiene-check:
+	$(PYTHON) scripts/check_public_hygiene.py --repo .
+
+lint: manifest-check shell-check hygiene-check
 
 docker-build:
 	docker build \

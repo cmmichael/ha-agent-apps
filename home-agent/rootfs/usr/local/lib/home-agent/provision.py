@@ -24,6 +24,7 @@ class RuntimePaths:
     run_dir: pathlib.Path = pathlib.Path("/run/home-agent")
     share_dir: pathlib.Path = pathlib.Path("/usr/local/share/home-agent")
     mcp_launcher: pathlib.Path = pathlib.Path("/usr/local/bin/ha-mcp-launch")
+    hygiene_bin: pathlib.Path = pathlib.Path("/usr/local/bin/ha-public-hygiene")
 
     @property
     def state_dir(self) -> pathlib.Path:
@@ -170,9 +171,29 @@ def configure_antigravity(options: AppOptions, paths: RuntimePaths) -> None:
     mcp["mcpServers"] = servers
     write_json_atomic(mcp_path, mcp, mode=0o600)
 
+    hooks_path = paths.gemini_state / "config" / "hooks.json"
+    hooks = read_json_safe(hooks_path, default={})
+    if not isinstance(hooks, dict):
+        hooks = {}
+    hooks["public-hygiene-gate"] = {
+        "PreToolUse": [
+            {
+                "matcher": "run_command",
+                "hooks": [
+                    {
+                        "type": "command",
+                        "command": f"{paths.hygiene_bin} --agy-pre-tool-use",
+                        "timeout": 15,
+                    }
+                ],
+            }
+        ]
+    }
+    write_json_atomic(hooks_path, hooks, mode=0o600)
+
 
 def configure_pi_and_web(options: AppOptions, paths: RuntimePaths) -> None:
-    """Configure Pi Coding Agent MCP and PI WEB gateway settings."""
+    """Configure Pi Coding Agent MCP, public-hygiene extension, and PI WEB gateway settings."""
     pi_mcp_path = paths.pi_state / "agent" / "mcp.json"
     pi_mcp = read_json_safe(pi_mcp_path, default={})
     if not isinstance(pi_mcp, dict):
@@ -189,6 +210,13 @@ def configure_pi_and_web(options: AppOptions, paths: RuntimePaths) -> None:
     }
     pi_mcp["mcpServers"] = servers
     write_json_atomic(pi_mcp_path, pi_mcp, mode=0o600)
+
+    ext_src = paths.share_dir / "pi-extensions" / "public-hygiene.ts"
+    if ext_src.is_file():
+        ext_dst = paths.pi_state / "agent" / "extensions" / "public-hygiene.ts"
+        ext_dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ext_src, ext_dst)
+        os.chmod(ext_dst, 0o644)
 
     pi_web_cfg_path = paths.pi_web_config_dir / "config.json"
     pi_web_cfg = read_json_safe(pi_web_cfg_path, default={})

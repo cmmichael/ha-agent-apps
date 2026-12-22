@@ -150,6 +150,32 @@ def main(argv: list[str]) -> int:
         exec_in_container(name, ["gh", "--version"])
         exec_in_container(name, ["ha", "--help"])
 
+        # 8. Verify public-hygiene hooks are provisioned and block leaky PRs under AppArmor
+        exec_in_container(name, ["ha-public-hygiene", "--help"])
+        hooks_raw = exec_in_container(name, ["cat", "/root/.gemini/config/hooks.json"]).stdout
+        hooks_cfg = json.loads(hooks_raw)
+        assert "public-hygiene-gate" in hooks_cfg, f"Missing public-hygiene-gate in hooks.json: {hooks_cfg}"
+        pi_ext = exec_in_container(name, ["cat", "/root/.pi/agent/extensions/public-hygiene.ts"]).stdout
+        assert "ha-public-hygiene" in pi_ext, "Missing Pi public-hygiene extension"
+        leaky_hook_in = json.dumps({
+            "toolCall": {
+                "id": "smoke1",
+                "name": "run_command",
+                "args": {"CommandLine": "gh pr create --title 'Fix' --body 'ip " + "192.168." + "1.99'"},
+            },
+            "cwd": "/homeassistant",
+        })
+        hook_res = subprocess.run(
+            ["docker", "exec", "-i", name, "ha-public-hygiene", "--agy-pre-tool-use"],
+            input=leaky_hook_in,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=True,
+        )
+        hook_out = json.loads(hook_res.stdout)
+        assert hook_out.get("decision") == "deny", f"Expected hygiene hook deny, got: {hook_out}"
+
         print("[OK] Hardened Docker smoke test passed:")
         if args.apparmor:
             print(f"     AppArmor enforced: {args.apparmor} (enforce)")

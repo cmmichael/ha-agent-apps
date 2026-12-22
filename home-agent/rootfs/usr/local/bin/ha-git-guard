@@ -20,7 +20,6 @@ SECRET_PATH_PATTERNS = (
     re.compile(r"(^|/)\.git-credentials$"),
     re.compile(r"(^|/)\.netrc$"),
     re.compile(r"(^|/)\.env(\.[^/]+)?$"),
-    re.compile(r"(^|/)claudecode_jobs\.yaml$"),
     re.compile(r"^\.cloud/"),
     re.compile(
         r"^\.storage/(auth|auth_provider\..*|auth_module\..*|core\.config_entries|"

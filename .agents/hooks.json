@@ -1,0 +1,16 @@
+{
+  "public-hygiene-gate": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel 2>/dev/null || pwd)/scripts/check_public_hygiene.py\" --agy-pre-tool-use",
+            "timeout": 15
+          }
+        ]
+      }
+    ]
+  }
+}

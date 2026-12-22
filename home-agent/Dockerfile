@@ -147,6 +147,7 @@ RUN chmod 0755 \
         /usr/local/bin/ha-mcp-launch \
         /usr/local/bin/ha-ws \
         /usr/local/bin/ha-git-guard \
+        /usr/local/bin/ha-public-hygiene \
         /usr/local/share/home-agent/git-hooks/pre-commit \
     && python3 -m compileall -q /usr/local/lib/home-agent \
     && mkdir -p /homeassistant /data /run/home-agent /root/.config \

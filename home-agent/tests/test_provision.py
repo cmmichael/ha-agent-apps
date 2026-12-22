@@ -53,6 +53,11 @@ class TestProvision(unittest.TestCase):
             self.assertTrue((paths.home_dir / ".pi-web").is_symlink())
             self.assertTrue((paths.home_dir / ".config/pi-web").is_symlink())
 
+            # Pre-seed an existing user hook to confirm provisioning preserves it
+            user_hooks_path = paths.gemini_state / "config/hooks.json"
+            user_hooks_path.parent.mkdir(parents=True, exist_ok=True)
+            user_hooks_path.write_text('{"my-custom-hook": {"Stop": []}}\n', encoding="utf-8")
+
             configure_antigravity(opts, paths)
             agy_cfg = read_json_safe(paths.gemini_state / "config/config.json")
             self.assertEqual(agy_cfg["userSettings"]["cliRemoteControlHostname"], "my-ha-box")
@@ -64,10 +69,20 @@ class TestProvision(unittest.TestCase):
             agy_mcp = read_json_safe(paths.gemini_state / "config/mcp_config.json")
             self.assertEqual(agy_mcp["mcpServers"]["homeassistant"]["command"], "/usr/local/bin/ha-mcp-launch")
             self.assertFalse(agy_mcp["mcpServers"]["homeassistant"]["disabled"])
+            agy_hooks = read_json_safe(user_hooks_path)
+            self.assertIn("my-custom-hook", agy_hooks)
+            self.assertIn("public-hygiene-gate", agy_hooks)
+            self.assertEqual(
+                agy_hooks["public-hygiene-gate"]["PreToolUse"][0]["matcher"],
+                "run_command",
+            )
 
             configure_pi_and_web(opts, paths)
             pi_mcp = read_json_safe(paths.pi_state / "agent/mcp.json")
             self.assertTrue(pi_mcp["mcpServers"]["homeassistant"]["enabled"])
+            pi_ext = paths.pi_state / "agent/extensions/public-hygiene.ts"
+            self.assertTrue(pi_ext.is_file())
+            self.assertIn("ha-public-hygiene", pi_ext.read_text(encoding="utf-8"))
             pi_web_cfg = read_json_safe(paths.pi_web_config_dir / "config.json")
             self.assertEqual(pi_web_cfg["hostAccess"], {"mode": "restricted", "hosts": ["ha.example.com"]})
             self.assertIn(str(workdir), pi_web_cfg["pathAccess"]["allowedPaths"])

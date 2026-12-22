@@ -23,8 +23,16 @@ jobs:
           path: ./home-agent
       - name: Install PyYAML
         run: python3 -m pip install --quiet pyyaml
-      - name: Validate options, schema, translations, and shell syntax
+      - name: Validate options, schema, translations, shell syntax, and public hygiene
         run: make lint
+      - name: Scan PR title and body for PII & origin-specific references
+        if: github.event_name == 'pull_request'
+        env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          python3 scripts/check_public_hygiene.py --source "PR title" --text "$PR_TITLE"
+          python3 scripts/check_public_hygiene.py --source "PR body" --text "$PR_BODY"
 
   dockerfile:
     name: Dockerfile (home-agent)

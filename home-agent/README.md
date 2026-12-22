@@ -14,6 +14,7 @@ Run **Google Antigravity (`agy`)** and **Pi Coding Agent (`pi` + `PI WEB`)** ins
   - Antigravity Remote Control is **off by default**, and `agy_default_mode` defaults to **`default`** (interactive confirmation before edits/commands).
   - Credentials and daemon state live in `/data/state/` (separate from `/homeassistant/`). `$SUPERVISOR_TOKEN` is injected at runtime by `ha-mcp-launch` and never written to disk.
   - Binary downloads (`node`, `ttyd`, `ha`, and `agy`) are pinned to immutable versions with SHA-256 / SHA-512 verification (no remote install scripts), and `pi-coding-agent`, `pi-web`, and `hass-mcp` are pinned to exact versions.
+  - **Public PR Hygiene Hooks (active by default):** Both `agy` (`~/.gemini/config/hooks.json`) and `pi` (`~/.pi/agent/extensions/public-hygiene.ts`) intercept outbound `git commit` / `git push` (outside private `/homeassistant`) and `gh pr` / `gh issue` commands via `ha-public-hygiene` to block PII, secrets, personal Home Assistant entities/URLs, and originating-instance references.
 
 ## Quick Start
 
@@ -30,9 +31,10 @@ Run **Google Antigravity (`agy`)** and **Pi Coding Agent (`pi` + `PI WEB`)** ins
 - **`ha`** — Official Home Assistant Supervisor CLI.
 - **`gh`** — GitHub CLI (auth persisted in `/data/state/gh`).
 - **`ha-git-guard`** — Optional Git pre-commit secret & YAML/JSON syntax guard (`ha-git-guard install /homeassistant`; refuses to overwrite an existing `core.hooksPath` unless `--force` is passed).
+- **`ha-public-hygiene`** — PII, secret, and installation/origin-reference scanner wired automatically into both `agy` (`PreToolUse`) and `pi` (`tool_call`) hooks (optional extra denylist terms in `/data/state/public-hygiene-denylist.txt`).
 
 ## Current Verification Status (v0.1.0)
 
-- **Verified in CI (`amd64` + enforced AppArmor):** Home Assistant App linter (`action-addon-linter`), `hadolint`, manifest/translation parity, 21 unit/integration tests, and a live Docker container smoke test running with `apparmor=home-agent` enforced (zero unexpected kernel denials), verifying `/usr/local/bin` write denial, `403` non-Ingress IP firewall, `/healthz`, PI WEB relative asset loading under `/pi/`, `agy` CLI subcommands & MCP registration, `pi mcp list`, `gh`, and `ha`.
+- **Verified in CI (`amd64` + enforced AppArmor):** Home Assistant App linter (`action-addon-linter`), `hadolint`, manifest/translation parity, public-hygiene repo & PR scan, 27 unit/integration tests, and a live Docker container smoke test running with `apparmor=home-agent` enforced (zero unexpected kernel denials), verifying `/usr/local/bin` write denial, `403` non-Ingress IP firewall, `/healthz`, PI WEB relative asset loading under `/pi/`, `agy` CLI subcommands & MCP registration, `pi mcp list`, `gh`, `ha`, and live `ha-public-hygiene` hook enforcement.
 - **Verified in CI (`aarch64`):** Full `linux/arm64` Docker Buildx build verifying all `aarch64` SHA-256/SHA-512 checksums, `node-pty` native compilation, `pi --version`, and `agy --version`.
 - **Not yet verified in CI:** Live authenticated `agy login --no-browser` → `agy --remote-control server run` end-to-end handoff and live Home Assistant OS Supervisor Ingress iframe session (requires a real HA OS instance and Google account). Note that `agy` is pinned read-only in `/usr/local/bin` under AppArmor; update the App to upgrade `agy`.

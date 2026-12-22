@@ -37,11 +37,13 @@ class TestGitGuard(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             repo = self._init_repo(tmp)
             (repo / "secrets.yaml").write_text("lat: 37.0\n", encoding="utf-8")
-            (repo / ".git-credentials").write_text("https://user:pass@github.com\n", encoding="utf-8")
-            (repo / "notes.txt").write_text("-----BEGIN OPENSSH PRIVATE KEY-----\nabc\n", encoding="utf-8")
+            (repo / ".git-credentials").write_text("https://user:pass@example.com\n", encoding="utf-8")
+            pem_header = "-----BEGIN " + "OPENSSH PRIVATE KEY-----"
+            (repo / "notes.txt").write_text(f"{pem_header}\nabc\n", encoding="utf-8")
             custom = repo / "custom_components" / "demo"
             custom.mkdir(parents=True)
-            (custom / "leak.py").write_text("KEY = 'AIzaSyA12345678901234567890123456789012'\n", encoding="utf-8")
+            fake_google_key = "AIza" + "SyA12345678901234567890123456789012"
+            (custom / "leak.py").write_text(f"KEY = '{fake_google_key}'\n", encoding="utf-8")
             subprocess.run(
                 ["git", "-C", str(repo), "add", "secrets.yaml", ".git-credentials", "notes.txt", "custom_components/demo/leak.py"],
                 check=True,

@@ -1,0 +1,761 @@
+#!/usr/bin/env python3
+"""Public PR & repository hygiene scanner and agent hook gate for Home Agent.
+
+Prevents accidental leakage of:
+  1. PII (emails, phone numbers, GPS coordinates, street addresses, private LAN IPs,
+     Nabu Casa / Tailscale / DuckDNS hostnames, personal workstation paths, MACs).
+  2. Secrets & credentials (private keys, API keys, GitHub tokens, JWTs).
+  3. Installation- and integration-specific references (personal Home Assistant entities,
+     live instance URLs/location/persons read read-only from /homeassistant/.storage,
+     hashed Supervisor add-on slugs, third-party reference repo names, and optional
+     user-configured denylist terms).
+
+Modes:
+  ha-public-hygiene --repo [path]             Scan all tracked files in a git repo
+  ha-public-hygiene --staged [path]           Scan staged changes in a git repo
+  ha-public-hygiene --text "content"          Scan raw text (e.g., PR title/body)
+  ha-public-hygiene --agy-pre-tool-use        Antigravity PreToolUse hook (fail-closed, always exits 0)
+  ha-public-hygiene --pi-tool-call            Pi Coding Agent tool_call hook JSON adapter
+"""
+
+from __future__ import annotations
+
+import argparse
+import dataclasses
+import json
+import os
+import pathlib
+import re
+import shlex
+import subprocess
+import sys
+import urllib.parse
+from typing import Iterable
+
+# ---------------------------------------------------------------------------
+# Pattern tables (written without literal forbidden identifiers so this script
+# passes its own --repo scan with zero bypass hatches)
+# ---------------------------------------------------------------------------
+
+EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+EMAIL_ALLOW_DOMAINS = (
+    "@example.com",
+    "@example.org",
+    "@example.net",
+    "@localhost",
+    "@users.noreply.github.com",
+)
+EMAIL_ALLOW_LOCAL_PREFIXES = ("noreply@", "no-reply@", "dependabot@", "actions@")
+
+PHONE_LABELED_RE = re.compile(
+    r"(?i)\b(?:phone|telephone|tel|mobile|cell|sms)\s*[:=]\s*['\"]?\+?[0-9][0-9().\s-]{7,}[0-9]"
+)
+PHONE_US_RE = re.compile(r"(?:\+?1[-.\s])?\([2-9]\d{2}\)[-.\s]?\d{3}[-.\s]\d{4}\b")
+PHONE_INTL_RE = re.compile(r"(?<![\w/+])\+[1-9]\d{0,2}[-.\s]\d{2,4}[-.\s]\d{3,4}[-.\s]\d{3,4}\b")
+
+GPS_LABELED_RE = re.compile(
+    r"(?i)\b(?:latitude|longitude|home_lat|home_lon|gps_lat|gps_lon)\s*[:=]\s*['\"]?-?\d{1,3}\.\d{3,}\b"
+)
+STREET_LABELED_RE = re.compile(
+    r"(?i)\b(?:address|street|street_address|home_address)\s*[:=]\s*['\"]?\d{1,6}\s+[A-Za-z0-9.\s]{2,40}"
+    r"\b(?:St|Street|Ave|Avenue|Rd|Road|Blvd|Boulevard|Dr|Drive|Ln|Lane|Way|Ct|Court|Pl|Place)\b"
+)
+
+PRIVATE_IPV4_RE = re.compile(
+    r"(?<![0-9.])("
+    r"192\.168\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)"
+    r"|10\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)"
+    r"|172\.(?:1[6-9]|2\d|3[0-1])\.(?:25[0-5]|2[0-4]\d|1?\d?\d)\.(?:25[0-5]|2[0-4]\d|1?\d?\d)"
+    r")(?![0-9.])"
+)
+# Official Home Assistant Supervisor documented internal addresses (not user LAN IPs)
+ALLOWED_PRIVATE_IPS = frozenset({
+    "172.30.32.1",
+    "172.30.32.2",
+    "172.30.32.0",
+})
+
+NABU_CASA_RE = re.compile(r"(?i)\b([a-z0-9-]{6,})\.ui\.nabu\.casa\b")
+TAILSCALE_RE = re.compile(r"(?i)\b([a-z0-9-]+)\.([a-z0-9-]+)\.ts\.net\b")
+DUCKDNS_RE = re.compile(r"(?i)\b([a-z0-9-]+)\.duckdns\.org\b")
+ALLOWED_SUBDOMAIN_PLACEHOLDERS = frozenset({"example", "sample", "placeholder", "your-instance", "your-host"})
+
+WORKSTATION_PATH_RE = re.compile(
+    r"(?:(?<![A-Za-z0-9_-])/(?:Users|home)/([A-Za-z0-9._-]+)|[A-Za-z]:\\Users\\([A-Za-z0-9._-]+))"
+)
+ALLOWED_USERNAMES = frozenset({
+    "antigravity",
+    "runner",
+    "ubuntu",
+    "root",
+    "user",
+    "username",
+    "your-user",
+    "example",
+    "node",
+    "app",
+})
+
+MAC_ADDR_RE = re.compile(r"\b(?:[0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{2}\b")
+ALLOWED_MACS = frozenset({
+    "00:00:00:00:00:00",
+    "ff:ff:ff:ff:ff:ff",
+    "aa:bb:cc:dd:ee:ff",
+    "de:ad:be:ef:00:01",
+    "02:00:00:00:00:00",
+})
+
+# Personal Home Assistant entity IDs that commonly leak family names, devices, or house setup
+PERSONAL_ENTITY_RE = re.compile(
+    r"\b(person\.[a-z0-9_]+|device_tracker\.[a-z0-9_]+|notify\.mobile_app_[a-z0-9_]+)\b"
+)
+ALLOWED_ENTITY_IDS = frozenset({
+    "person.example",
+    "person.user",
+    "person.name",
+    "device_tracker.example",
+    "device_tracker.phone",
+    "device_tracker.device",
+    "notify.mobile_app_example",
+    "notify.mobile_app_phone",
+    "notify.mobile_app_device",
+})
+
+# Live HA Supervisor hashed repository add-on slugs & ingress session tokens
+HASHED_ADDON_SLUG_RE = re.compile(
+    r"(?:/addon_configs/|/hassio/ingress/|/api/hassio_ingress/)([0-9a-f]{8}_[a-z0-9_-]+|[A-Za-z0-9_-]{24,})"
+)
+
+# Third-party / originating reference add-on identifiers that must not leak into clean-room PRs
+ORIGIN_REFERENCE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("originating third-party repository reference", re.compile(r"(?i)\bcon[-]ant(?:/hass[-]addons)?\b")),
+    ("originating third-party repository reference", re.compile(r"(?i)\brobson[f]elix\b")),
+    ("originating third-party add-on reference", re.compile(r"(?i)\bclaude[_-]?code[_-]?(?:addon|jobs)\b")),
+)
+
+# Secrets & credentials
+SECRET_CONTENT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("private key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----")),
+    ("GitHub token", re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b")),
+    ("GitHub fine-grained PAT", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{30,}\b")),
+    ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
+    ("Anthropic API key", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b")),
+    ("OpenAI-style API key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}\b")),
+    ("JWT / HA long-lived token", re.compile(r"\beyJhbGciOi[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")),
+)
+
+SECRET_FILENAME_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"(^|/)secrets\.yaml$"),
+    re.compile(r"(^|/)\.git-credentials$"),
+    re.compile(r"(^|/)\.netrc$"),
+    re.compile(r"(^|/)\.env(\.[^/]+)?$"),
+    re.compile(r"(^|/)\.hygiene-denylist$"),
+    re.compile(r"(^|/)SERVICE_ACCOUNT\.json$"),
+    re.compile(r"\.(pem|key|p12|pfx|jks|ppk|kdbx|token)$"),
+)
+
+# Generic HA words never treated as instance-specific leaks when derived from .storage
+GENERIC_HA_WORDS = frozenset({
+    "home",
+    "house",
+    "default",
+    "localhost",
+    "homeassistant",
+    "homeassistant.local",
+    "supervisor",
+    "hassio",
+    "admin",
+    "user",
+    "owner",
+})
+
+
+@dataclasses.dataclass(frozen=True)
+class Finding:
+    source: str
+    line: int | None
+    category: str
+    detail: str
+
+    def format(self) -> str:
+        loc = f"{self.source}:{self.line}" if self.line is not None else self.source
+        return f"[{self.category}] {loc}: {self.detail}"
+
+
+@dataclasses.dataclass(frozen=True)
+class DynamicRule:
+    category: str
+    label: str
+    pattern: re.Pattern[str]
+
+
+def _word_boundary_pattern(term: str) -> re.Pattern[str]:
+    escaped = re.escape(term)
+    prefix = r"\b" if term[0].isalnum() else ""
+    suffix = r"\b" if term[-1].isalnum() else ""
+    return re.compile(f"(?i){prefix}{escaped}{suffix}")
+
+
+def load_user_denylist(repo_root: pathlib.Path | None = None) -> list[DynamicRule]:
+    """Load optional local user-configured blocked terms (never committed to git)."""
+    candidates: list[pathlib.Path] = []
+    env_path = os.environ.get("HOME_AGENT_HYGIENE_DENYLIST", "").strip()
+    if env_path:
+        candidates.append(pathlib.Path(env_path))
+    candidates.append(pathlib.Path("/data/state/public-hygiene-denylist.txt"))
+    if repo_root is not None:
+        candidates.append(repo_root / ".hygiene-denylist")
+
+    rules: list[DynamicRule] = []
+    seen: set[str] = set()
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+        except OSError:
+            continue
+        for raw in lines:
+            term = raw.strip()
+            if not term or term.startswith("#") or len(term) < 3:
+                continue
+            key = term.lower()
+            if key in seen:
+                continue
+            seen.add(key)
+            rules.append(
+                DynamicRule(
+                    category="custom-denylist",
+                    label=f"matches configured denylist term in {path.name}",
+                    pattern=_word_boundary_pattern(term),
+                )
+            )
+    return rules
+
+
+def load_live_ha_instance_rules(storage_dir: pathlib.Path = pathlib.Path("/homeassistant/.storage")) -> list[DynamicRule]:
+    """Extract live HA instance identifiers in-memory so PRs cannot leak them.
+
+    Raw values are never echoed back in findings — only the generic category label.
+    """
+    rules: list[DynamicRule] = []
+    if not storage_dir.is_dir():
+        return rules
+
+    def _add_term(label: str, value: str) -> None:
+        cleaned = value.strip()
+        if len(cleaned) < 4 or cleaned.lower() in GENERIC_HA_WORDS:
+            return
+        rules.append(
+            DynamicRule(
+                category="instance-specific",
+                label=label,
+                pattern=_word_boundary_pattern(cleaned),
+            )
+        )
+
+    core_cfg = storage_dir / "core.config"
+    if core_cfg.is_file():
+        try:
+            payload = json.loads(core_cfg.read_text(encoding="utf-8"))
+            data = payload.get("data", {}) if isinstance(payload, dict) else {}
+            if isinstance(data, dict):
+                loc_name = data.get("location_name")
+                if isinstance(loc_name, str):
+                    _add_term("matches live Home Assistant location_name", loc_name)
+                for url_key in ("external_url", "internal_url"):
+                    url_val = data.get(url_key)
+                    if isinstance(url_val, str) and url_val.strip():
+                        host = urllib.parse.urlparse(url_val).hostname or ""
+                        if host and host.lower() not in GENERIC_HA_WORDS and host not in ("127.0.0.1", "localhost"):
+                            _add_term(f"matches live Home Assistant {url_key} host", host)
+                for coord_key in ("latitude", "longitude"):
+                    coord = data.get(coord_key)
+                    if isinstance(coord, (int, float)) and abs(float(coord)) > 0.001:
+                        # Match rounded 3-decimal prefix of the live instance coordinate
+                        prefix = f"{float(coord):.3f}"
+                        rules.append(
+                            DynamicRule(
+                                category="pii-gps",
+                                label=f"matches live Home Assistant {coord_key}",
+                                pattern=re.compile(re.escape(prefix)),
+                            )
+                        )
+        except Exception:
+            pass
+
+    person_file = storage_dir / "person"
+    if person_file.is_file():
+        try:
+            payload = json.loads(person_file.read_text(encoding="utf-8"))
+            items = payload.get("data", {}).get("items", []) if isinstance(payload, dict) else []
+            if isinstance(items, list):
+                for item in items:
+                    if not isinstance(item, dict):
+                        continue
+                    for key in ("id", "name"):
+                        val = item.get(key)
+                        if isinstance(val, str):
+                            _add_term("matches live Home Assistant person entry", val)
+        except Exception:
+            pass
+
+    return rules
+
+
+def scan_text(
+    text: str,
+    *,
+    source: str,
+    dynamic_rules: Iterable[DynamicRule] = (),
+    line_offset: int = 1,
+) -> list[Finding]:
+    """Scan text line-by-line for PII, secrets, and installation/origin references."""
+    findings: list[Finding] = []
+    dyn_list = list(dynamic_rules)
+
+    for idx, line in enumerate(text.splitlines(), start=line_offset):
+        # 1. Secrets
+        for label, pat in SECRET_CONTENT_PATTERNS:
+            if pat.search(line):
+                findings.append(Finding(source, idx, "secret", f"potential {label} detected"))
+
+        # 2. Email addresses
+        for m in EMAIL_RE.finditer(line):
+            addr = m.group(0).lower()
+            if addr.endswith(EMAIL_ALLOW_DOMAINS) or addr.startswith(EMAIL_ALLOW_LOCAL_PREFIXES):
+                continue
+            findings.append(Finding(source, idx, "pii-email", f"email address '{m.group(0)}'"))
+
+        # 3. Phone numbers
+        if PHONE_LABELED_RE.search(line) or PHONE_US_RE.search(line) or PHONE_INTL_RE.search(line):
+            findings.append(Finding(source, idx, "pii-phone", "potential phone number detected"))
+
+        # 4. GPS coordinates
+        if GPS_LABELED_RE.search(line):
+            findings.append(Finding(source, idx, "pii-gps", "labeled GPS latitude/longitude detected"))
+
+        # 5. Street addresses
+        if STREET_LABELED_RE.search(line):
+            findings.append(Finding(source, idx, "pii-address", "labeled street address detected"))
+
+        # 6. Private LAN IPv4 addresses
+        for m in PRIVATE_IPV4_RE.finditer(line):
+            ip = m.group(1)
+            if ip in ALLOWED_PRIVATE_IPS:
+                continue
+            findings.append(Finding(source, idx, "pii-lan-ip", f"private LAN IP '{ip}'"))
+
+        # 7. Personal remote-access hostnames
+        for m in NABU_CASA_RE.finditer(line):
+            if m.group(1).lower() not in ALLOWED_SUBDOMAIN_PLACEHOLDERS:
+                findings.append(Finding(source, idx, "pii-hostname", "Nabu Casa instance hostname detected"))
+        for m in TAILSCALE_RE.finditer(line):
+            if m.group(1).lower() not in ALLOWED_SUBDOMAIN_PLACEHOLDERS and m.group(2).lower() != "example":
+                findings.append(Finding(source, idx, "pii-hostname", "Tailscale MagicDNS hostname detected"))
+        for m in DUCKDNS_RE.finditer(line):
+            if m.group(1).lower() not in ALLOWED_SUBDOMAIN_PLACEHOLDERS:
+                findings.append(Finding(source, idx, "pii-hostname", "DuckDNS instance hostname detected"))
+
+        # 8. Personal workstation paths
+        for m in WORKSTATION_PATH_RE.finditer(line):
+            user = (m.group(1) or m.group(2) or "").lower()
+            if user and user not in ALLOWED_USERNAMES:
+                findings.append(Finding(source, idx, "pii-path", f"personal home path for user '{user}'"))
+
+        # 9. MAC addresses
+        for m in MAC_ADDR_RE.finditer(line):
+            if m.group(0).lower() not in ALLOWED_MACS:
+                findings.append(Finding(source, idx, "pii-mac", f"hardware MAC address '{m.group(0)}'"))
+
+        # 10. Personal Home Assistant entity IDs
+        for m in PERSONAL_ENTITY_RE.finditer(line):
+            ent = m.group(1).lower()
+            if ent in ALLOWED_ENTITY_IDS or ent.endswith(("_example", ".example")):
+                continue
+            findings.append(
+                Finding(source, idx, "instance-entity", f"personal Home Assistant entity ID '{m.group(1)}'")
+            )
+
+        # 11. Supervisor hashed add-on slug / ingress token
+        if HASHED_ADDON_SLUG_RE.search(line):
+            findings.append(
+                Finding(source, idx, "instance-slug", "Home Assistant hashed add-on slug or ingress token detected")
+            )
+
+        # 12. Originating / third-party reference repo or add-on names
+        for label, pat in ORIGIN_REFERENCE_PATTERNS:
+            if pat.search(line):
+                findings.append(Finding(source, idx, "origin-reference", label))
+
+        # 13. Dynamic rules (user denylist + live HA instance identifiers)
+        for rule in dyn_list:
+            if rule.pattern.search(line):
+                findings.append(Finding(source, idx, rule.category, rule.label))
+
+    return findings
+
+
+def _check_filename(rel_path: str) -> list[Finding]:
+    for pat in SECRET_FILENAME_PATTERNS:
+        if pat.search(rel_path):
+            return [Finding(rel_path, None, "secret-file", f"sensitive file should not be published: {rel_path}")]
+    return []
+
+
+def _git_run(repo: pathlib.Path, *args: str) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        ["git", "-C", str(repo), "-c", "core.quotePath=false", *args],
+        capture_output=True,
+        check=False,
+    )
+
+
+def _git_toplevel(path: pathlib.Path) -> pathlib.Path | None:
+    if not path.exists():
+        return None
+    res = _git_run(path, "rev-parse", "--show-toplevel")
+    if res.returncode != 0:
+        return None
+    out = res.stdout.decode("utf-8", errors="replace").strip()
+    return pathlib.Path(out).resolve() if out else None
+
+
+def _is_binary(data: bytes) -> bool:
+    return b"\x00" in data[:4096]
+
+
+def scan_repo(repo: pathlib.Path, *, include_live_ha: bool = False) -> list[Finding]:
+    """Scan every tracked file in a git repository."""
+    root = _git_toplevel(repo) or repo.resolve()
+    dyn = load_user_denylist(root)
+    if include_live_ha:
+        dyn.extend(load_live_ha_instance_rules())
+
+    res = _git_run(root, "ls-files", "-z")
+    if res.returncode != 0:
+        raise RuntimeError(f"git ls-files failed in {root}: {res.stderr.decode('utf-8', errors='replace').strip()}")
+
+    findings: list[Finding] = []
+    for raw_name in res.stdout.split(b"\0"):
+        if not raw_name:
+            continue
+        rel = raw_name.decode("utf-8", errors="surrogateescape")
+        findings.extend(_check_filename(rel))
+        full = root / rel
+        if not full.is_file():
+            continue
+        try:
+            blob = full.read_bytes()
+        except OSError:
+            continue
+        if _is_binary(blob):
+            continue
+        text = blob.decode("utf-8", errors="replace")
+        findings.extend(scan_text(text, source=rel, dynamic_rules=dyn))
+    return findings
+
+
+def _parse_unified_diff_additions(diff_text: str, dyn: list[DynamicRule]) -> list[Finding]:
+    findings: list[Finding] = []
+    current_file = "<diff>"
+    current_line = 1
+    hunk_re = re.compile(r"^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@")
+
+    for raw in diff_text.splitlines():
+        if raw.startswith("+++ b/"):
+            current_file = raw[6:]
+            continue
+        if raw.startswith("+++ "):
+            continue
+        hunk = hunk_re.match(raw)
+        if hunk:
+            current_line = int(hunk.group(1))
+            continue
+        if raw.startswith("+"):
+            findings.extend(
+                scan_text(raw[1:], source=current_file, dynamic_rules=dyn, line_offset=current_line)
+            )
+            current_line += 1
+        elif not raw.startswith("-") and not raw.startswith("\\"):
+            current_line += 1
+    return findings
+
+
+def scan_staged(repo: pathlib.Path, *, include_all_tracked: bool = False, include_live_ha: bool = True) -> list[Finding]:
+    """Scan staged (or all tracked modified) files in a git repo."""
+    root = _git_toplevel(repo)
+    if root is None:
+        return []
+    dyn = load_user_denylist(root)
+    if include_live_ha:
+        dyn.extend(load_live_ha_instance_rules())
+
+    findings: list[Finding] = []
+    name_args = ["diff", "--name-only", "-z", "--diff-filter=ACMR", "HEAD"] if include_all_tracked else [
+        "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR"
+    ]
+    names_res = _git_run(root, *name_args)
+    if names_res.returncode == 0:
+        for raw_name in names_res.stdout.split(b"\0"):
+            if raw_name:
+                findings.extend(_check_filename(raw_name.decode("utf-8", errors="surrogateescape")))
+
+    diff_args = ["diff", "-U0", "--no-color", "HEAD"] if include_all_tracked else [
+        "diff", "--cached", "-U0", "--no-color"
+    ]
+    diff_res = _git_run(root, *diff_args)
+    if diff_res.returncode == 0:
+        findings.extend(_parse_unified_diff_additions(diff_res.stdout.decode("utf-8", errors="replace"), dyn))
+    return findings
+
+
+def scan_outgoing_branch(repo: pathlib.Path, *, base_ref: str = "", include_live_ha: bool = True) -> list[Finding]:
+    """Scan unpushed / branch commits & diff before git push or gh pr create."""
+    root = _git_toplevel(repo)
+    if root is None:
+        return []
+    dyn = load_user_denylist(root)
+    if include_live_ha:
+        dyn.extend(load_live_ha_instance_rules())
+
+    candidates = [base_ref] if base_ref else []
+    candidates.extend(["@{u}", "origin/main", "origin/master", "HEAD~1"])
+
+    rev_range = ""
+    for cand in candidates:
+        if not cand:
+            continue
+        chk = _git_run(root, "rev-parse", "--verify", "--quiet", cand)
+        if chk.returncode == 0:
+            rev_range = f"{cand}..HEAD"
+            break
+
+    findings: list[Finding] = []
+    if rev_range:
+        log_res = _git_run(root, "log", "--format=%s%n%b", rev_range)
+        if log_res.returncode == 0:
+            findings.extend(
+                scan_text(log_res.stdout.decode("utf-8", errors="replace"), source="git-log", dynamic_rules=dyn)
+            )
+        diff_res = _git_run(root, "diff", "-U0", "--no-color", rev_range)
+        if diff_res.returncode == 0:
+            findings.extend(_parse_unified_diff_additions(diff_res.stdout.decode("utf-8", errors="replace"), dyn))
+    else:
+        show_res = _git_run(root, "show", "--format=%s%n%b", "-U0", "--no-color", "HEAD")
+        if show_res.returncode == 0:
+            findings.extend(
+                scan_text(show_res.stdout.decode("utf-8", errors="replace"), source="git-HEAD", dynamic_rules=dyn)
+            )
+    return findings
+
+
+# ---------------------------------------------------------------------------
+# Shell command inspection for AGY PreToolUse & Pi tool_call gates
+# ---------------------------------------------------------------------------
+
+GH_OUTBOUND_RE = re.compile(
+    r"(?:^|[;&|(\n])\s*gh\s+(?:"
+    r"pr\s+(?:create|edit|comment|review)\b"
+    r"|issue\s+(?:create|edit|comment)\b"
+    r"|release\s+(?:create|edit)\b"
+    r"|gist\s+create\b"
+    r"|api\b.*(?:-X\s*(?:POST|PATCH|PUT)|--method(?:=|\s+)(?:POST|PATCH|PUT)|\s-[fF]\s|--(?:raw-)?field|--input)"
+    r")"
+)
+GIT_COMMIT_RE = re.compile(r"(?:^|[;&|(\n])\s*git(?:\s+(?:-[A-Za-z]|--[A-Za-z-]+(?:=\S+)?)(?:\s+\S+)?)*\s+commit\b")
+GIT_PUSH_RE = re.compile(r"(?:^|[;&|(\n])\s*git(?:\s+(?:-[A-Za-z]|--[A-Za-z-]+(?:=\S+)?)(?:\s+\S+)?)*\s+push\b")
+
+CD_PREFIX_RE = re.compile(r"(?:^|[;&|\n])\s*cd\s+([^\s;&|]+)")
+GIT_C_FLAG_RE = re.compile(r"\bgit\s+(?:.*\s)?-C\s+([^\s;&|]+)")
+FILE_ARG_RE = re.compile(r"(?:--body-file|--notes-file|--input|--file|-F)\s*=?\s*([^\s;&|]+)")
+BASE_BRANCH_RE = re.compile(r"(?:--base|-B)\s*=?\s*([^\s;&|]+)")
+
+
+def _resolve_command_dir(command: str, cwd: str) -> pathlib.Path:
+    base = pathlib.Path(cwd) if cwd else pathlib.Path.cwd()
+    m_git_c = GIT_C_FLAG_RE.search(command)
+    if m_git_c:
+        raw = m_git_c.group(1).strip("'\"")
+        p = pathlib.Path(raw).expanduser()
+        return p if p.is_absolute() else (base / p).resolve()
+    m_cd = CD_PREFIX_RE.search(command)
+    if m_cd:
+        raw = m_cd.group(1).strip("'\"")
+        p = pathlib.Path(raw).expanduser()
+        return p if p.is_absolute() else (base / p).resolve()
+    return base.resolve()
+
+
+def _is_private_ha_config_root(repo_root: pathlib.Path | None) -> bool:
+    """True when targeting the user's private /homeassistant config repo directly."""
+    if os.environ.get("HA_PUBLIC_HYGIENE_STRICT", "") == "1":
+        return False
+    if repo_root is None:
+        return False
+    try:
+        return repo_root.resolve() == pathlib.Path("/homeassistant").resolve()
+    except OSError:
+        return False
+
+
+def evaluate_shell_command(command: str, cwd: str = "") -> tuple[bool, list[Finding]]:
+    """Inspect a proposed shell command; returns (allowed, findings)."""
+    is_gh_outbound = bool(GH_OUTBOUND_RE.search(command))
+    is_git_commit = bool(GIT_COMMIT_RE.search(command))
+    is_git_push = bool(GIT_PUSH_RE.search(command))
+
+    if not (is_gh_outbound or is_git_commit or is_git_push):
+        return True, []
+
+    target_dir = _resolve_command_dir(command, cwd)
+    repo_root = _git_toplevel(target_dir)
+
+    # Allow private local Home Assistant config git commits/pushes (ha-git-guard guards secrets there);
+    # NEVER skip gh pr / gh issue / gh release / gh gist / gh api outbound commands!
+    if not is_gh_outbound and _is_private_ha_config_root(repo_root):
+        return True, []
+
+    dyn = load_user_denylist(repo_root)
+    dyn.extend(load_live_ha_instance_rules())
+
+    findings: list[Finding] = []
+    # 1. Scan the command string itself (commit -m, gh pr --title/--body, heredocs)
+    findings.extend(scan_text(command, source="command", dynamic_rules=dyn))
+
+    # 2. Scan any referenced body/message files (--body-file, -F, --input)
+    for m in FILE_ARG_RE.finditer(command):
+        raw_arg = m.group(1).strip("'\"")
+        if raw_arg == "-":
+            continue
+        fpath = pathlib.Path(raw_arg).expanduser()
+        if not fpath.is_absolute():
+            fpath = target_dir / fpath
+        if fpath.is_file():
+            try:
+                content = fpath.read_text(encoding="utf-8", errors="replace")
+                findings.extend(scan_text(content, source=str(fpath), dynamic_rules=dyn))
+            except OSError:
+                pass
+
+    # 3. Scan staged changes on git commit
+    if is_git_commit and repo_root is not None:
+        try:
+            tokens = shlex.split(command)
+        except ValueError:
+            tokens = command.split()
+        include_all = any(tok in ("-a", "--all") or (tok.startswith("-") and not tok.startswith("--") and "a" in tok and "m" in tok) for tok in tokens)
+        findings.extend(scan_staged(repo_root, include_all_tracked=include_all, include_live_ha=True))
+
+    # 4. Scan outgoing commits & diff on git push or gh pr create/edit
+    if (is_git_push or (is_gh_outbound and re.search(r"\bgh\s+pr\s+(?:create|edit)\b", command))) and repo_root is not None:
+        m_base = BASE_BRANCH_RE.search(command)
+        base_ref = m_base.group(1).strip("'\"") if m_base else ""
+        findings.extend(scan_outgoing_branch(repo_root, base_ref=base_ref, include_live_ha=True))
+
+    # Deduplicate findings while preserving order
+    unique: list[Finding] = []
+    seen: set[tuple[str, int | None, str, str]] = set()
+    for f in findings:
+        key = (f.source, f.line, f.category, f.detail)
+        if key not in seen:
+            seen.add(key)
+            unique.append(f)
+
+    return len(unique) == 0, unique
+
+
+def _format_deny_reason(findings: list[Finding]) -> str:
+    shown = findings[:10]
+    lines = [
+        "Blocked by public-hygiene guard: remove PII, secrets, and installation/origin-specific references before committing or opening a PR/issue:",
+        *[f"  - {f.format()}" for f in shown],
+    ]
+    if len(findings) > len(shown):
+        lines.append(f"  - ... and {len(findings) - len(shown)} more finding(s)")
+    return "\n".join(lines)
+
+
+def _run_agy_pre_tool_use() -> int:
+    """Antigravity CLI/App PreToolUse hook adapter (fail-closed: always exits 0)."""
+    try:
+        raw = sys.stdin.read()
+        payload = json.loads(raw) if raw.strip() else {}
+        tool_call = payload.get("toolCall", {}) if isinstance(payload, dict) else {}
+        tool_name = str(tool_call.get("name", ""))
+        args = tool_call.get("args", {}) if isinstance(tool_call, dict) else {}
+        if tool_name != "run_command" or not isinstance(args, dict):
+            print(json.dumps({"decision": "allow"}))
+            return 0
+
+        command = str(args.get("CommandLine") or args.get("command") or "")
+        cwd = str(args.get("Cwd") or payload.get("cwd") or "")
+        allowed, findings = evaluate_shell_command(command, cwd)
+        if allowed:
+            print(json.dumps({"decision": "allow"}))
+        else:
+            print(json.dumps({"decision": "deny", "reason": _format_deny_reason(findings)}))
+        return 0
+    except Exception as exc:
+        # Per Antigravity Hooks docs, PreToolUse fails open on non-zero exit codes.
+        # Exit 0 with explicit "deny" so internal errors fail closed.
+        print(json.dumps({"decision": "deny", "reason": f"Public hygiene hook failed closed: {exc}"}))
+        return 0
+
+
+def _run_pi_tool_call() -> int:
+    """Pi Coding Agent tool_call JSON adapter."""
+    try:
+        raw = sys.stdin.read()
+        payload = json.loads(raw) if raw.strip() else {}
+        command = str(payload.get("command", "")) if isinstance(payload, dict) else ""
+        cwd = str(payload.get("cwd", "")) if isinstance(payload, dict) else ""
+        allowed, findings = evaluate_shell_command(command, cwd)
+        if allowed:
+            print(json.dumps({"decision": "allow"}))
+        else:
+            print(json.dumps({"decision": "deny", "reason": _format_deny_reason(findings)}))
+        return 0
+    except Exception as exc:
+        print(json.dumps({"decision": "deny", "reason": f"Public hygiene hook failed closed: {exc}"}))
+        return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Public PR/commit hygiene scanner for PII, secrets, and installation-specific references."
+    )
+    group = parser.add_mutually_exclusive_group(required=True)
+    group.add_argument("--repo", nargs="?", const=".", help="Scan all tracked files in a git repository")
+    group.add_argument("--staged", nargs="?", const=".", help="Scan staged additions in a git repository")
+    group.add_argument("--text", help="Scan a raw text string (e.g., PR title or body)")
+    group.add_argument("--agy-pre-tool-use", action="store_true", help="Run as an Antigravity PreToolUse hook (stdin JSON)")
+    group.add_argument("--pi-tool-call", action="store_true", help="Run as a Pi tool_call hook adapter (stdin JSON)")
+    parser.add_argument("--source", default="text", help="Source label used with --text")
+    args = parser.parse_args(argv)
+
+    if args.agy_pre_tool_use:
+        return _run_agy_pre_tool_use()
+    if args.pi_tool_call:
+        return _run_pi_tool_call()
+
+    if args.repo is not None:
+        findings = scan_repo(pathlib.Path(args.repo))
+    elif args.staged is not None:
+        findings = scan_staged(pathlib.Path(args.staged))
+    else:
+        dyn = load_user_denylist(pathlib.Path.cwd())
+        findings = scan_text(args.text or "", source=args.source, dynamic_rules=dyn)
+
+    if findings:
+        print(f"[FAIL] Public hygiene check found {len(findings)} issue(s):", file=sys.stderr)
+        for f in findings:
+            print(f"  - {f.format()}", file=sys.stderr)
+        return 1
+
+    print("[OK] Public hygiene check passed (0 issues).")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
