@@ -13,6 +13,21 @@
         "<p>One heads-up: <strong>Back Porch Door</strong> is still unlocked (battery 84%). Want me to lock it now?</p>",
       code: null,
     },
+    dashboards: {
+      prompt:
+        "Build a custom 3D WebGL floorplan dashboard under /local/floorplan/ wired to my live lights and temps, and verify tablet + TV layouts.",
+      steps: [
+        { label: "Built /homeassistant/www/floorplan/index.html", detail: "WebGL + HA WS" },
+        { label: "Added Lovelace sidebar panel", detail: "live" },
+        { label: "Verified 1280×800 & 1920×1080 renders", detail: "0 JS errors" },
+      ],
+      reply:
+        "<p>Your custom <strong>3D Floorplan</strong> dashboard is live at <code>/local/floorplan/</code> and pinned to your Home Assistant sidebar.</p>" +
+        "<p>Rendered cleanly in headless WebGL with live room toggles and zero overlapping labels.</p>",
+      code:
+        '<span class="add">+ /local/floorplan/index.html</span> <span class="muted">(Three.js + HA WebSocket)</span>\n' +
+        '<span class="add">+ ha-browser shot</span> <span class="muted">1280×800 ✓ · 1920×1080 ✓ · WebGL ✓</span>',
+    },
     config: {
       prompt:
         "Add a bedtime automation that dims the hallway to 15% after 10pm and validate the YAML before reloading.",
@@ -57,7 +72,7 @@
     },
   };
 
-  const ORDER = ["devices", "config", "backup", "diagnose"];
+  const ORDER = ["devices", "dashboards", "config", "backup", "diagnose"];
   const CYCLE_MS = 5000;
   const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 

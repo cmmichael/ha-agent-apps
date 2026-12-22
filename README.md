@@ -32,25 +32,25 @@
 
 ---
 
-## Why Home Agent instead of MCP-only apps?
+## How Home Agent compares to the Home Assistant MCP App
 
-Standalone MCP connectors only reach Home Assistant through an external API. That works for turning on a lamp — until an automation breaks, you need to edit YAML, or you want a verified backup before touching your setup.
+Home Assistant's built-in **MCP Server** integration exposes Assist-scoped device control, and extended HA MCP apps (like `ha-mcp`) add predefined API tools for automations, Lovelace, traces, and backups — but they still act as an external API endpoint for a separate client.
 
-Because **Home Agent** runs right inside your Home Assistant server, your agent can do the entire job end-to-end:
+**Home Agent** includes Home Assistant MCP *and* runs a full coding agent (**Google Antigravity** and **Pi**) directly on your Home Assistant server:
 
-| What you want to do | Standalone MCP Apps | Home Agent (On Your Server) |
+| Capability | Home Assistant MCP App (Built-in & `ha-mcp`) | Home Agent (On-Server Agent + MCP) |
 | :--- | :--- | :--- |
-| **Control devices & check states** | Basic entity control via exposed API | Full device control, areas, scenes & live registries via Antigravity or Pi |
-| **Edit YAML, automations & dashboards** | No file access — copy-paste YAML by hand | Edits `/homeassistant` directly, validates syntax, and reloads safely |
-| **Run & verify backups** | No Supervisor access | Creates and verifies full Home Assistant backups on demand |
-| **Diagnose real failures** | No access to logs, add-on crashes or traces | Reads Core/Supervisor logs, automation traces & repairs to find root causes |
-| **See the dashboards it builds** | Cannot render or inspect the page | Optional companion browser photographs phone, tablet & TV layouts |
-| **Remote access anywhere** | Often needs an open port or running laptop | Always-on Antigravity Web & Mobile (zero open ports) + PI WEB over HA Ingress |
-| **Approval controls** | All-or-nothing access token | Switch **Request Review**, **Auto**, or **Turbo** in one click + Git & privacy guards |
+| **Control devices & entity states** | Built-in MCP controls Assist-exposed devices; extended HA MCP apps cover all entities & registries | Full device control, areas, scenes & registries via Antigravity or Pi with HA MCP pre-wired |
+| **Direct file edits, YAML packages & custom integrations** | Built-in MCP has no file access; `ha-mcp` requires extra beta component tools and has no shell or Git | Direct read/write access to `/homeassistant`, split packages, `custom_components/`, Git, Python & Node |
+| **Dashboards (Lovelace, custom HTML & WebGL)** | Extended HA MCP apps edit standard Lovelace cards, but cannot build or inspect custom HTML/JS/WebGL pages | Builds native Lovelace views *and* custom HTML/JS/WebGL dashboards under `/local/`, with visual screenshot checks |
+| **Backups, updates & Supervisor CLI** | No Supervisor access in built-in MCP; predefined backup/app endpoints only in extended HA MCP apps | Direct `ha` Supervisor CLI, backup creation & verification, storage audits, and WebSocket scripting |
+| **Deep troubleshooting & logs** | Built-in MCP has no logs/traces; extended HA MCP apps are limited to fixed API queries | Combines Core/Supervisor logs, automation traces, raw config inspection & live test scripts |
+| **Remote access from phone or browser** | Requires exposing an HTTPS/OAuth or secret MCP endpoint, or keeping a desktop MCP client running | Outbound-only Antigravity Web & Mobile (zero open ports) + self-hosted PI WEB over HA Ingress |
 
 ### What you can ask it to do in plain English
 
 - **Control your home:** *"Turn off the downstairs lights, arm night mode, and tell me if any doors are still unlocked."*
+- **Build custom dashboards:** *"Create a native Lovelace energy view, or build a custom 3D WebGL floorplan dashboard under `/local/floorplan/` and verify it on tablet and TV sizes."*
 - **Change your configuration:** *"Add a bedtime automation that dims the hallway to 15% after 10pm, validate the YAML, and reload automations."*
 - **Run backups & maintenance:** *"Take a full Home Assistant backup right now, verify it finished, and check which updates are pending."*
 - **Diagnose issues:** *"Why did my living room motion lights stop triggering last night?"*

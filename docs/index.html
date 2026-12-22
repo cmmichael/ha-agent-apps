@@ -49,8 +49,9 @@
       </a>
 
       <nav class="nav-links" aria-label="Primary">
-        <a href="#why-on-device">vs. MCP Apps</a>
+        <a href="#why-on-device">vs. HA MCP</a>
         <a href="#capabilities">What It Can Do</a>
+        <a href="#dashboards">Dashboards</a>
         <a href="#remote-access">Remote Access</a>
         <a href="#install">Install</a>
       </nav>
@@ -70,7 +71,7 @@
           <p class="hero-eyebrow">Home Assistant App · Open Source</p>
           <h1 class="hero-title">Control, configure, and fix Home Assistant from anywhere.</h1>
           <p class="hero-lead">
-            <strong>Home Agent</strong> runs Google Antigravity and Pi directly on your Home Assistant server — so your agent can edit configuration files, run backups, diagnose broken integrations, and control devices from your phone or browser.
+            <strong>Home Agent</strong> runs Google Antigravity and Pi directly on your Home Assistant server — so your agent can control devices, edit configuration files, build native or custom HTML/WebGL dashboards, run backups, and diagnose real issues from your phone or browser.
           </p>
 
           <div class="hero-ctas">
@@ -78,7 +79,7 @@
               Add to Home Assistant →
             </a>
             <a class="btn btn-lg btn-secondary" id="hero-compare-cta" href="#why-on-device">
-              Why not just MCP?
+              vs. HA MCP App
             </a>
           </div>
 
@@ -101,6 +102,7 @@
         <div class="showcase-wrap" id="showcase-wrap" aria-label="Interactive Home Agent example sessions">
           <div class="scenario-tabs" role="tablist" aria-label="Example Home Agent tasks">
             <button class="scenario-tab active" type="button" role="tab" aria-selected="true" id="tab-devices" data-scenario="devices">Control</button>
+            <button class="scenario-tab" type="button" role="tab" aria-selected="false" id="tab-dashboards" data-scenario="dashboards">Dashboards</button>
             <button class="scenario-tab" type="button" role="tab" aria-selected="false" id="tab-config" data-scenario="config">Edit Config</button>
             <button class="scenario-tab" type="button" role="tab" aria-selected="false" id="tab-backup" data-scenario="backup">Backups</button>
             <button class="scenario-tab" type="button" role="tab" aria-selected="false" id="tab-diagnose" data-scenario="diagnose">Diagnose</button>
@@ -141,14 +143,14 @@
       </div>
     </section>
 
-    <!-- ── Why On-Server Agent vs. Standalone MCP Apps ──────────────────── -->
+    <!-- ── Why On-Server Agent vs. Home Assistant MCP Apps ──────────────── -->
     <section class="section section-tinted" id="why-on-device">
       <div class="container">
         <div class="section-head reveal">
           <p class="section-eyebrow">The Core Difference</p>
-          <h2 class="section-title">Why an on-server agent beats MCP-only apps</h2>
+          <h2 class="section-title">How Home Agent compares to the Home Assistant MCP App</h2>
           <p class="section-lead">
-            MCP connectors only reach Home Assistant through an external API. That works for turning on a lamp — until you need to edit YAML, take a backup first, or inspect logs to see why an integration failed. Home Agent runs directly on your Home Assistant server so it can complete the whole task.
+            Home Assistant's built-in MCP Server exposes Assist device control, and extended HA MCP apps (like <code>ha-mcp</code>) add API tools for automations, Lovelace, and backups — but they still act as an external API endpoint for a separate client. Home Agent includes HA MCP <em>and</em> runs a full coding agent directly on your Home Assistant server.
           </p>
         </div>
 
@@ -157,73 +159,64 @@
             <table class="comparison-table">
               <thead>
                 <tr>
-                  <th>What you want to do</th>
-                  <th>Standalone MCP Apps</th>
-                  <th class="col-home-agent">Home Agent (On Your Server)</th>
+                  <th>Capability</th>
+                  <th>Home Assistant MCP App (Built-in &amp; <code>ha-mcp</code>)</th>
+                  <th class="col-home-agent">Home Agent (On-Server Agent + MCP)</th>
                 </tr>
               </thead>
               <tbody>
                 <tr>
-                  <td class="col-task">Turn devices on/off &amp; check states</td>
+                  <td class="col-task">Device control &amp; entity states</td>
                   <td class="col-mcp">
-                    <span class="cell-status"><span class="mark-yes">✓</span><span>Basic entity control through exposed API tools</span></span>
+                    <span class="cell-status"><span class="mark-yes">✓</span><span>Built-in MCP controls Assist-exposed devices; extended HA MCP apps cover all entities &amp; registries</span></span>
                   </td>
                   <td class="col-home-agent">
-                    <span class="cell-status"><span class="mark-yes">✓</span><span>Full device control, areas, scenes, and live entity registries via Antigravity or Pi</span></span>
+                    <span class="cell-status"><span class="mark-yes">✓</span><span>Full device control, areas, scenes, and registries via Antigravity or Pi with HA MCP pre-wired</span></span>
                   </td>
                 </tr>
                 <tr>
-                  <td class="col-task">Edit YAML, automations &amp; dashboards</td>
+                  <td class="col-task">Direct file edits, packages &amp; custom integrations</td>
                   <td class="col-mcp">
-                    <span class="cell-status"><span class="mark-no">✕</span><span>No file access — you end up copy-pasting YAML by hand</span></span>
+                    <span class="cell-status"><span class="mark-partial">~</span><span>Built-in MCP has no file access; <code>ha-mcp</code> requires extra beta component tools and has no shell or Git</span></span>
                   </td>
                   <td class="col-home-agent">
-                    <span class="cell-status"><span class="mark-yes">✓</span><span>Edits <code>/homeassistant</code> directly, validates syntax, and reloads safely</span></span>
+                    <span class="cell-status"><span class="mark-yes">✓</span><span>Full read/write access to <code>/homeassistant</code>, YAML packages, <code>custom_components/</code>, Git, Python &amp; Node</span></span>
                   </td>
                 </tr>
                 <tr>
-                  <td class="col-task">Run &amp; verify Home Assistant backups</td>
+                  <td class="col-task">Dashboards (Lovelace, custom HTML &amp; WebGL)</td>
                   <td class="col-mcp">
-                    <span class="cell-status"><span class="mark-no">✕</span><span>No Supervisor access to snapshot or verify backups</span></span>
+                    <span class="cell-status"><span class="mark-partial">~</span><span>Extended HA MCP apps can edit standard Lovelace cards, but cannot build or inspect custom HTML/JS/WebGL pages</span></span>
                   </td>
                   <td class="col-home-agent">
-                    <span class="cell-status"><span class="mark-yes">✓</span><span>Creates and verifies full backups on demand before making risky edits</span></span>
+                    <span class="cell-status"><span class="mark-yes">✓</span><span>Builds both native Lovelace dashboards and custom HTML/JS/WebGL apps under <code>/local/</code>, with visual screenshot checks</span></span>
                   </td>
                 </tr>
                 <tr>
-                  <td class="col-task">Diagnose real failures &amp; logs</td>
+                  <td class="col-task">Backups, updates &amp; Supervisor CLI</td>
                   <td class="col-mcp">
-                    <span class="cell-status"><span class="mark-no">✕</span><span>No access to system logs, add-on crashes, or automation traces</span></span>
+                    <span class="cell-status"><span class="mark-partial">~</span><span>No Supervisor access in built-in MCP; predefined backup/app endpoints only in extended HA MCP apps</span></span>
                   </td>
                   <td class="col-home-agent">
-                    <span class="cell-status"><span class="mark-yes">✓</span><span>Reads Core &amp; Supervisor logs, automation traces, and repairs to pinpoint root causes</span></span>
+                    <span class="cell-status"><span class="mark-yes">✓</span><span>Direct <code>ha</code> Supervisor CLI, backup creation &amp; verification, storage audits, and WebSocket API scripting</span></span>
                   </td>
                 </tr>
                 <tr>
-                  <td class="col-task">See the dashboards it builds</td>
+                  <td class="col-task">Deep troubleshooting &amp; log analysis</td>
                   <td class="col-mcp">
-                    <span class="cell-status"><span class="mark-no">✕</span><span>Cannot render or inspect the resulting page</span></span>
+                    <span class="cell-status"><span class="mark-partial">~</span><span>Built-in MCP has no logs/traces; extended HA MCP apps are limited to fixed log/trace API queries</span></span>
                   </td>
                   <td class="col-home-agent">
-                    <span class="cell-status"><span class="mark-yes">✓</span><span>Optional companion browser photographs dashboards at phone, tablet &amp; TV sizes</span></span>
+                    <span class="cell-status"><span class="mark-yes">✓</span><span>Combines Core/Supervisor logs, automation traces, raw config inspection, and live test scripts to fix root causes</span></span>
                   </td>
                 </tr>
                 <tr>
-                  <td class="col-task">Access from phone or laptop anywhere</td>
+                  <td class="col-task">Remote access from phone or browser</td>
                   <td class="col-mcp">
-                    <span class="cell-status"><span class="mark-partial">~</span><span>Usually needs a desktop client running or an exposed HA endpoint</span></span>
+                    <span class="cell-status"><span class="mark-partial">~</span><span>Requires exposing an HTTPS/OAuth or secret MCP endpoint to the internet, or running a desktop MCP client</span></span>
                   </td>
                   <td class="col-home-agent">
-                    <span class="cell-status"><span class="mark-yes">✓</span><span>Always-on server with Antigravity Web &amp; Mobile (zero open ports) + PI WEB over Ingress</span></span>
-                  </td>
-                </tr>
-                <tr>
-                  <td class="col-task">Granular approvals &amp; guardrails</td>
-                  <td class="col-mcp">
-                    <span class="cell-status"><span class="mark-partial">~</span><span>All-or-nothing long-lived access token</span></span>
-                  </td>
-                  <td class="col-home-agent">
-                    <span class="cell-status"><span class="mark-yes">✓</span><span>Switch between Request Review, Auto, or Turbo in one click — plus Git &amp; privacy guards</span></span>
+                    <span class="cell-status"><span class="mark-yes">✓</span><span>Outbound-only Antigravity Web &amp; Mobile (zero open ports) plus self-hosted PI WEB over Home Assistant Ingress</span></span>
                   </td>
                 </tr>
               </tbody>
@@ -234,18 +227,18 @@
         <div class="pillars-row reveal">
           <div class="pillar-card">
             <div class="pillar-num">01</div>
-            <h3>No more copy-paste YAML loops</h3>
-            <p>Stop copying snippets from a chat window into File Editor, hitting reload, pasting the error back, and repeating. Home Agent edits, checks, reloads, and verifies in one turn.</p>
+            <h3>MCP tools plus a full server workspace</h3>
+            <p>Home Agent already bundles Home Assistant MCP — and pairs it with direct access to <code>/homeassistant</code>, the <code>ha</code> CLI, Git, Python, and Node so tasks never hit an API dead end.</p>
           </div>
           <div class="pillar-card">
             <div class="pillar-num">02</div>
-            <h3>Full context of your actual home</h3>
-            <p>Instead of guessing entity names or integration quirks, your agent sees your real files, real logs, real backups, and real device states — all in one conversation.</p>
+            <h3>Build and visually verify custom dashboards</h3>
+            <p>Go beyond stock YAML cards. Author native Lovelace views or completely custom HTML, CSS, JS, and WebGL dashboards, then screenshot them at phone, tablet, and TV sizes.</p>
           </div>
           <div class="pillar-card">
             <div class="pillar-num">03</div>
-            <h3>Works while your laptop is closed</h3>
-            <p>Because the agent runs natively on your Home Assistant hardware, you can open Antigravity on your phone from anywhere and get real work done on your smart home.</p>
+            <h3>Zero exposed MCP endpoints</h3>
+            <p>Because the agent itself runs inside Home Assistant, you don't need to publish an external MCP URL or keep a laptop awake. Sign in once and connect outbound from anywhere.</p>
           </div>
         </div>
       </div>
@@ -258,7 +251,7 @@
           <p class="section-eyebrow">What You Can Do</p>
           <h2 class="section-title">Device control, config edits, backups, and diagnostics</h2>
           <p class="section-lead">
-            Manage Home Assistant in plain English — from everyday device actions to configuration changes and troubleshooting.
+            Manage Home Assistant in plain English — from everyday device actions to configuration changes, custom integrations, and troubleshooting.
           </p>
         </div>
 
@@ -267,7 +260,7 @@
             <div>
               <div class="cap-kicker">Configuration &amp; Automations</div>
               <h3>Edit configuration and automations directly</h3>
-              <p>Create new automations, clean up sprawling templates, build custom Lovelace dashboards, or tweak custom integrations. Home Agent checks syntax before reloading so your setup stays solid.</p>
+              <p>Create new automations, clean up templates, refactor split YAML packages, or debug custom Python integrations. Home Agent validates config syntax before reloading.</p>
             </div>
             <div class="cap-prompt">
               <span>Example prompt</span>
@@ -279,7 +272,7 @@
             <div>
               <div class="cap-kicker">Backups &amp; Maintenance</div>
               <h3>Run backups and health checks on demand</h3>
-              <p>Take a full Home Assistant backup before making big changes, audit storage and installed apps, or let the optional one-time Welcome Audit map out quick wins right after sign-in.</p>
+              <p>Take a full Home Assistant backup before making big changes, audit storage and installed apps, or run the one-time Welcome Audit right after sign-in.</p>
             </div>
             <div class="cap-prompt">
               <span>Example prompt</span>
@@ -291,7 +284,7 @@
             <div>
               <div class="cap-kicker">Real Diagnostics</div>
               <h3>Diagnose issues from real logs and traces</h3>
-              <p>When an automation stops firing or a sensor goes unavailable, Home Agent inspects live automation traces, Core logs, and Supervisor health to tell you the real cause — and fix it.</p>
+              <p>When an automation stops firing or a sensor goes unavailable, Home Agent inspects live automation traces, Core logs, and Supervisor health to find the root cause and fix it.</p>
             </div>
             <div class="cap-prompt">
               <span>Example prompt</span>
@@ -314,8 +307,88 @@
       </div>
     </section>
 
+    <!-- ── Custom Dashboards (Native Lovelace, HTML & WebGL) ────────────── -->
+    <section class="section section-tinted" id="dashboards">
+      <div class="container">
+        <div class="section-head reveal">
+          <p class="section-eyebrow">Custom Dashboards</p>
+          <h2 class="section-title">From native Lovelace views to custom HTML and WebGL</h2>
+          <p class="section-lead">
+            Because Home Agent can write directly to Lovelace dashboards and serve custom assets under <code>/local/</code>, you aren't boxed into standard cards — and with the optional Playwright Browser App, the agent visually inspects what it renders.
+          </p>
+        </div>
+
+        <div class="dash-grid">
+          <article class="dash-card reveal">
+            <div class="dash-preview dash-preview-lovelace" aria-hidden="true">
+              <div class="mini-bar">
+                <span class="mini-title">Home Overview · Lovelace Sections</span>
+                <span class="mini-pill">YAML / UI</span>
+              </div>
+              <div class="mini-lovelace-grid">
+                <div class="mini-tile active">
+                  <div class="mini-tile-k">Living Room</div>
+                  <div class="mini-tile-v">72°F · 4 lights</div>
+                </div>
+                <div class="mini-tile">
+                  <div class="mini-tile-k">Solar + Grid</div>
+                  <div class="mini-tile-v">4.8 kW</div>
+                </div>
+                <div class="mini-tile">
+                  <div class="mini-tile-k">Front Door</div>
+                  <div class="mini-tile-v">Locked</div>
+                </div>
+                <div class="mini-tile">
+                  <div class="mini-tile-k">EV Charger</div>
+                  <div class="mini-tile-v">82% · Ready</div>
+                </div>
+              </div>
+            </div>
+            <div class="dash-copy">
+              <div class="cap-kicker">Home Assistant Framework</div>
+              <h3>Native Lovelace dashboards &amp; custom cards</h3>
+              <p>Generate clean Sections layouts, conditional cards, mushroom/custom card configurations, and device-grouped views wired directly to your real entity IDs — no hunting for typos.</p>
+            </div>
+          </article>
+
+          <article class="dash-card reveal">
+            <div class="dash-preview dash-preview-webgl" aria-hidden="true">
+              <div class="mini-bar">
+                <span class="mini-title">/local/floorplan/ · Custom HTML + WebGL</span>
+                <span class="mini-pill ok">WebGL · 1280×800</span>
+              </div>
+              <svg class="floorplan-svg" viewBox="0 0 360 144" fill="none" xmlns="http://www.w3.org/2000/svg">
+                <!-- Subtle isometric 3D floorplan illustration -->
+                <polygon points="180,18 320,66 180,126 40,78" fill="#182234" stroke="#334563" stroke-width="1.2"/>
+                <!-- Living room warm glow -->
+                <polygon points="180,18 256,44 184,78 108,52" fill="rgba(251,191,36,0.16)" stroke="#fbbf24" stroke-width="1.2"/>
+                <!-- Kitchen cool glow -->
+                <polygon points="256,44 320,66 248,98 184,78" fill="rgba(56,189,248,0.14)" stroke="#38bdf8" stroke-width="1.2"/>
+                <!-- Bedroom dim zone -->
+                <polygon points="108,52 184,78 112,104 40,78" fill="rgba(148,163,184,0.08)" stroke="#475569" stroke-width="1"/>
+                <!-- Patio / office -->
+                <polygon points="184,78 248,98 180,126 112,104" fill="rgba(52,211,153,0.12)" stroke="#34d399" stroke-width="1.1"/>
+                <!-- Live sensor pins -->
+                <circle cx="182" cy="48" r="4" fill="#fbbf24"/>
+                <text x="191" y="51" fill="#f8fafc" font-family="JetBrains Mono, monospace" font-size="9.5">Living · 72°F</text>
+                <circle cx="250" cy="70" r="4" fill="#38bdf8"/>
+                <text x="214" y="84" fill="#bae6fd" font-family="JetBrains Mono, monospace" font-size="9">Kitchen · On</text>
+                <circle cx="180" cy="102" r="4" fill="#34d399"/>
+                <text x="148" y="116" fill="#a7f3d0" font-family="JetBrains Mono, monospace" font-size="9">Office · 420W</text>
+              </svg>
+            </div>
+            <div class="dash-copy">
+              <div class="cap-kicker">Full Web Stack · /local/</div>
+              <h3>Custom HTML, JS &amp; 3D WebGL dashboards</h3>
+              <p>Build bespoke wall-tablet control panels, interactive Canvas/SVG floorplans, or 3D WebGL visualizations talking directly to Home Assistant's WebSocket API — and verify every screen size with headless Chromium.</p>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
     <!-- ── Remote Access & Two Built-in Harnesses ───────────────────────── -->
-    <section class="section section-tinted" id="remote-access">
+    <section class="section" id="remote-access">
       <div class="container">
         <div class="section-head reveal">
           <p class="section-eyebrow">Two Interfaces, One App</p>
