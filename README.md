@@ -5,8 +5,8 @@
 <h1 align="center">HA Agent Apps</h1>
 
 <p align="center">
-  <strong>Control, configure, back up, and troubleshoot Home Assistant from anywhere.</strong><br />
-  Run <strong>Google Antigravity</strong> and <strong>Pi</strong> directly on your Home Assistant server from your phone or browser — with zero open ports.
+  <strong>Bring direct AI development into your Home Assistant.</strong><br />
+  Instead of making limited edits through an MCP app, run <strong>Google Antigravity</strong> and <strong>Pi</strong> natively inside Home Assistant — control devices, create custom apps and dashboards, diagnose problems, run backups, and manage your setup directly from your phone or browser.
 </p>
 
 <p align="center">
