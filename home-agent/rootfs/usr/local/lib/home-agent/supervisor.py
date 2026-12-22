@@ -786,6 +786,7 @@ class HomeAgentSupervisor:
     def _build_env(self) -> dict[str, str]:
         env = os.environ.copy()
         env["HOME"] = str(self.paths.home_dir)
+        env["GIT_CONFIG_GLOBAL"] = str(self.paths.git_state / "config")
         env["PI_WEB_DATA_DIR"] = str(self.paths.pi_web_data)
         env["PI_WEB_CONFIG"] = str(self.paths.pi_web_config_dir / "config.json")
         env["PI_WEB_HOST"] = "127.0.0.1"

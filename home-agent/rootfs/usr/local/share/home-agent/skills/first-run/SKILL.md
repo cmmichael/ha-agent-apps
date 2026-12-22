@@ -45,7 +45,7 @@ Check `remote_setup` in the diagnostic output and only walk through unconfigured
 
 3. **Optional Companion Tools:**
    - **Headless Browser (`playwright-browser`):** If `browser.state` is `not_installed`, offer to have them install **Playwright Browser** from **HA Agent Apps** (leaving `boot: manual` — Home Agent starts it on demand for `ha-browser` visual dashboard/card verification).
-   - **GitHub CLI (`gh`):** If they plan to sync `/homeassistant` with GitHub or open PRs, mention `gh auth login` (persisted in `/data/state/gh`) and adding any personal/house terms to `/data/state/public-hygiene-denylist.txt`.
+   - **GitHub CLI (`gh`):** If they plan to sync `/homeassistant` with GitHub or open PRs, mention `gh auth login` (and `gh auth setup-git` for HTTPS pushes — both persist under `/data/state/`) and adding any personal/house terms to `/data/state/public-hygiene-denylist.txt`.
 
 ## Step 4: Report the Home Assistant Diagnostic (`hass`)
 

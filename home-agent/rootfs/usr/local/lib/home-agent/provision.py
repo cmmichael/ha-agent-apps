@@ -57,6 +57,10 @@ class RuntimePaths:
         return self.state_dir / "gh"
 
     @property
+    def git_state(self) -> pathlib.Path:
+        return self.state_dir / "git"
+
+    @property
     def npm_global_dir(self) -> pathlib.Path:
         return self.state_dir / "npm-global"
 
@@ -99,6 +103,7 @@ def setup_persistent_links(paths: RuntimePaths) -> None:
     _ensure_symlink(paths.home_dir / ".pi-web", paths.pi_web_data)
     _ensure_symlink(paths.home_dir / ".config" / "pi-web", paths.pi_web_config_dir)
     _ensure_symlink(paths.home_dir / ".config" / "gh", paths.gh_state)
+    _ensure_symlink(paths.home_dir / ".config" / "git", paths.git_state)
 
 
 def sync_agent_instructions(options: AppOptions, paths: RuntimePaths) -> None:
@@ -358,6 +363,7 @@ def write_runtime_env(options: AppOptions, paths: RuntimePaths) -> None:
         f"export HOME_AGENT_PERSIST_TMUX={shlex.quote('1' if options.terminal_persistence else '0')}",
         f"export PI_WEB_DATA_DIR={shlex.quote(str(paths.pi_web_data))}",
         f"export PI_WEB_CONFIG={shlex.quote(str(paths.pi_web_config_dir / 'config.json'))}",
+        f"export GIT_CONFIG_GLOBAL={shlex.quote(str(paths.git_state / 'config'))}",
         f"export npm_config_prefix={shlex.quote(str(paths.npm_global_dir))}",
         f"export HOME_AGENT_BROWSER_CDP_HOST={shlex.quote(options.browser_cdp_host)}",
         f"export HOME_AGENT_BROWSER_ALLOWED_HOSTS={shlex.quote(','.join(options.browser_allowed_hosts))}",
