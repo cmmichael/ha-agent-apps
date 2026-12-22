@@ -2725,7 +2725,7 @@
           }
 
           renderAgyStats(agy);
-          renderPreset(agy.permission_preset || "request-review");
+          renderPreset(agy.permission_preset || "turbo");
         } else {
           resetLogoutConfirm();
         }
@@ -2746,7 +2746,7 @@
       }
 
       function renderPreset(preset) {
-        const activePreset = PRESET_DESCRIPTIONS[preset] ? preset : "request-review";
+        const activePreset = PRESET_DESCRIPTIONS[preset] ? preset : "turbo";
         presetButtons.forEach((btn) => {
           const active = btn.dataset.preset === activePreset;
           btn.classList.toggle("active", active);

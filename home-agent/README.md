@@ -11,7 +11,7 @@ Run **Google Antigravity (`agy`)** and **Pi Coding Agent (`pi` + `PI WEB`)** ins
   - **Fallback Web Terminal (`ttyd` + `tmux` at `/terminal/`):** Always running and monitored by `/healthz`.
 - **Hardened Defaults & Secret Hygiene:**
   - Ingress port `8099` is restricted in nginx strictly to Home Assistant Supervisor (`172.30.32.2`) and loopback (`127.0.0.1` / `::1`) — other Apps on the container network receive `403 Forbidden`.
-  - Antigravity Remote Control is **off by default**, and the host permission preset defaults to **Request Review** (`agy_default_mode: default`, interactive confirmation before edits/commands).
+  - Antigravity Remote Control is **off by default** until you sign in; the host permission preset defaults to **⚡ Turbo** (switchable live to **Auto** or **Request Review** in the Web UI).
   - Credentials and daemon state live in `/data/state/` (separate from `/homeassistant/`). `$SUPERVISOR_TOKEN` is injected at runtime by `ha-mcp-launch` and never written to disk.
   - Binary downloads (`node`, `ttyd`, `ha`, and `agy`) are pinned to immutable versions with SHA-256 / SHA-512 verification (no remote install scripts), and `pi-coding-agent`, `pi-web`, and `hass-mcp` are pinned to exact versions.
   - **Public PR Hygiene Hooks (active by default):** Both `agy` (`~/.gemini/config/hooks.json`) and `pi` (`~/.pi/agent/extensions/public-hygiene.ts`) intercept outbound `git commit` / `git push` (outside private `/homeassistant`) and `gh pr` / `gh issue` commands via `ha-public-hygiene` to block PII, secrets, personal Home Assistant entities/URLs, and originating-instance references.

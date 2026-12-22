@@ -169,7 +169,7 @@ def sync_bundled_skills(paths: RuntimePaths) -> None:
 
 
 def resolve_agy_permission_preset(paths: RuntimePaths) -> str:
-    """Resolve the persisted Web UI host permission preset (defaulting to request-review)."""
+    """Resolve the persisted Web UI host permission preset (defaulting to turbo)."""
     state_file = paths.state_dir / "agy-permission-preset.json"
     saved = read_json_safe(state_file, default={})
     if isinstance(saved, dict):

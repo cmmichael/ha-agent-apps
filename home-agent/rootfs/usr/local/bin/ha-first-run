@@ -619,7 +619,7 @@ def build_remote_setup_summary(self_diag: dict[str, Any], hass_diag: dict[str, A
             "signed_in": agy["signed_in"],
             "state": agy["remote_control_state"],
             "default_mode": agy["default_mode"],
-            "permission_preset": agy.get("permission_preset", "request-review"),
+            "permission_preset": agy.get("permission_preset", "turbo"),
             "machine_name": agy["remote_name"],
             "next_step": (
                 "Ready — open https://antigravity.google.com or Antigravity Mobile to connect."

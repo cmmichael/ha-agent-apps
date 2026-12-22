@@ -73,7 +73,8 @@ class TestProvision(unittest.TestCase):
             agy_settings = read_json_safe(paths.gemini_state / "antigravity-cli/settings.json")
             self.assertEqual(agy_settings["$schema"], "https://antigravity.google/schemas/v1/settings.json")
             self.assertEqual(agy_settings["sharedServer"], "attach")
-            self.assertEqual(agy_settings["agentMode"], "")
+            self.assertEqual(agy_settings["agentMode"], "accept-edits")
+            self.assertEqual(agy_settings["toolPermission"], "always-proceed")
             self.assertNotIn("defaultMode", agy_settings)
             self.assertEqual(agy_settings["model"], "Gemini 4 Neon")
             agy_mcp = read_json_safe(paths.gemini_state / "config/mcp_config.json")
@@ -117,10 +118,10 @@ class TestProvision(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             paths = self._make_paths(tmp)
             setup_persistent_links(paths)
-            configure_antigravity(AppOptions(agy_default_mode="accept-edits"), paths)
+            configure_antigravity(AppOptions(agy_default_mode="plan"), paths)
             agy_settings = read_json_safe(paths.gemini_state / "antigravity-cli/settings.json")
-            self.assertEqual(agy_settings["agentMode"], "accept-edits")
-            self.assertEqual(agy_settings["toolPermission"], "request-review")
+            self.assertEqual(agy_settings["agentMode"], "plan")
+            self.assertEqual(agy_settings["toolPermission"], "always-proceed")
 
     def test_agy_turbo_and_auto_permission_presets(self) -> None:
         from config import write_json_atomic
@@ -129,9 +130,8 @@ class TestProvision(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             paths = self._make_paths(tmp)
             setup_persistent_links(paths)
-            self.assertEqual(resolve_agy_permission_preset(paths), "request-review")
+            self.assertEqual(resolve_agy_permission_preset(paths), "turbo")
 
-            write_json_atomic(paths.state_dir / "agy-permission-preset.json", {"preset": "turbo"})
             configure_antigravity(AppOptions(working_directory="/homeassistant"), paths)
             turbo = read_json_safe(paths.gemini_state / "antigravity-cli/settings.json")
             self.assertEqual(turbo["toolPermission"], "always-proceed")
@@ -141,6 +141,13 @@ class TestProvision(unittest.TestCase):
             self.assertEqual(turbo["agentMode"], "accept-edits")
             self.assertIn("/homeassistant", turbo["trustedWorkspaces"])
 
+            write_json_atomic(paths.state_dir / "agy-permission-preset.json", {"preset": "request-review"})
+            configure_antigravity(AppOptions(), paths)
+            review = read_json_safe(paths.gemini_state / "antigravity-cli/settings.json")
+            self.assertEqual(review["toolPermission"], "request-review")
+            self.assertFalse(review["allowNonWorkspaceAccess"])
+            self.assertEqual(review["agentMode"], "")
+
             write_json_atomic(paths.state_dir / "agy-permission-preset.json", {"preset": "auto"})
             configure_antigravity(AppOptions(), paths)
             auto = read_json_safe(paths.gemini_state / "antigravity-cli/settings.json")
@@ -149,9 +156,9 @@ class TestProvision(unittest.TestCase):
             self.assertTrue(auto["enableTerminalSandbox"])
             self.assertEqual(auto["agentMode"], "auto")
 
-            # Invalid persisted preset safely falls back to request-review
+            # Invalid persisted preset safely falls back to turbo default
             write_json_atomic(paths.state_dir / "agy-permission-preset.json", {"preset": "bogus"})
-            self.assertEqual(resolve_agy_permission_preset(paths), "request-review")
+            self.assertEqual(resolve_agy_permission_preset(paths), "turbo")
 
     def test_instructions_preserve_user_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

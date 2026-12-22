@@ -1,6 +1,6 @@
 name: Home Agent
 description: Dual-harness AI workbench for Home Assistant powered by Google Antigravity (agy) and Pi Coding Agent (pi + PI WEB) with remote multi-session UIs
-version: "0.1.8"
+version: "0.1.9"
 slug: home-agent
 url: https://github.com/cmmichael/ha-agent-apps
 arch:

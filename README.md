@@ -80,7 +80,7 @@ Because **Home Agent** runs right inside your Home Assistant server, your agent 
 
 ## Built-In Safety Defaults
 
-- **Opt-in remote control & reviews:** Antigravity Remote Control starts **off** until you click Sign in, and host permissions default to **Request Review** (switchable to **Auto** or **⚡ Turbo** live from the Web UI).
+- **Opt-in remote control & live permission presets:** Antigravity Remote Control starts **off** until you click Sign in. Host permissions default to **⚡ Turbo** for hands-free remote work and can be switched to **Auto** or **Request Review** live from the Web UI.
 - **Zero open ports:** Antigravity connects outbound-only, and Home Agent's Ingress port blocks every container except Home Assistant Supervisor.
 - **Credentials stay out of `/homeassistant`:** Auth, sessions, and Web UI settings live isolated under `/data/state/` (`0600`), and built-in Git & public-PR hygiene hooks prevent secrets or personal entities from leaking.
 

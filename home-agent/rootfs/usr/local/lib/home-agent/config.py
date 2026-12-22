@@ -15,7 +15,7 @@ DEFAULT_OPTIONS_PATH = DEFAULT_SETTINGS_PATH
 VALID_DEFAULT_UIS = {"switcher", "pi_web", "agy_hub", "terminal"}
 VALID_AGY_MODES = {"default", "accept-edits", "auto", "plan"}
 VALID_AGY_PERMISSION_PRESETS = {"request-review", "auto", "turbo"}
-DEFAULT_AGY_PERMISSION_PRESET = "request-review"
+DEFAULT_AGY_PERMISSION_PRESET = "turbo"
 VALID_THEMES = {"dark", "light"}
 
 

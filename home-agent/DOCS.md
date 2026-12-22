@@ -36,6 +36,6 @@ Home Agent writes `/homeassistant/.home-agent/AGENTS.md` on every start with liv
 ## Security Notes
 
 - Ingress port `8099` only accepts connections from Home Assistant Supervisor (`172.30.32.2`) and container loopback (`127.0.0.1` / `::1`).
-- Antigravity Remote Control stays disabled until you explicitly click **Sign in to Antigravity** in the Web UI, `agy_default_mode` defaults to `default`, and the host permission preset defaults to **Request Review** (interactive confirmation). **Turbo** is strictly opt-in from the Web UI.
+- Antigravity Remote Control stays disabled until you explicitly click **Sign in to Antigravity** in the Web UI. Once signed in, the host permission preset defaults to **⚡ Turbo** (unattended execution on the Home Assistant host) and can be switched to **Auto** or **Request Review** anytime from the Web UI.
 - Persistent credentials live under `/data/state/` rather than `/homeassistant/`, keeping them out of Git repositories in `/homeassistant/`.
 - `ha-git-guard install` refuses to overwrite an existing `core.hooksPath` in `/homeassistant` unless `--force` is passed.

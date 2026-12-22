@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.9] - 2026-12-22
+
+### Changed
+- **Turbo as default host permission preset:** Changed `DEFAULT_AGY_PERMISSION_PRESET` from `request-review` to `turbo` so fresh installs and **Reset all** default to **⚡ Turbo** (`always-proceed` + `--dangerously-skip-permissions` on the Home Assistant host) while remaining switchable live to **Auto** or **Request Review** in the Web UI. (The one-time first-sign-in Welcome Audit continues to enforce its own strict read-only overlay.)
+
 ## [0.1.8] - 2026-12-22
 
 ### Changed

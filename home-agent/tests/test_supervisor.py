@@ -203,8 +203,15 @@ class TestSupervisor(unittest.TestCase):
                 run_dir=pathlib.Path(tmp) / "run",
             )
             sup = HomeAgentSupervisor(AppOptions(), paths, pathlib.Path(tmp) / "nginx.conf")
-            self.assertEqual(sup.status_snapshot()["harnesses"]["antigravity"]["permission_preset"], "request-review")
+            self.assertEqual(sup.status_snapshot()["harnesses"]["antigravity"]["permission_preset"], "turbo")
+            self.assertIn("--dangerously-skip-permissions", sup._agy_rc_cmd())
+
+            res_review = sup.set_agy_permission_preset("request-review")
+            self.assertTrue(res_review["ok"])
+            self.assertEqual(res_review["permission_preset"], "request-review")
             self.assertNotIn("--dangerously-skip-permissions", sup._agy_rc_cmd())
+            review_settings = read_json_safe(paths.gemini_state / "antigravity-cli/settings.json")
+            self.assertEqual(review_settings["toolPermission"], "request-review")
 
             res = sup.set_agy_permission_preset("turbo")
             self.assertTrue(res["ok"])
@@ -386,7 +393,7 @@ class TestSupervisor(unittest.TestCase):
             self.assertEqual(list(paths.git_state.iterdir()), [])
             self.assertTrue(denylist.exists(), "public-hygiene-denylist.txt must be preserved by default")
             self.assertIn("Never turn off nursery nightlight", user_notes.read_text(encoding="utf-8"))
-            self.assertEqual(res_full["status"]["harnesses"]["antigravity"]["permission_preset"], "request-review")
+            self.assertEqual(res_full["status"]["harnesses"]["antigravity"]["permission_preset"], "turbo")
             self.assertFalse(res_full["status"]["harnesses"]["antigravity"]["remote_control_enabled"])
 
     def test_full_purge_stops_and_restarts_pi_web_around_data_dir_clear_and_pauses_ticks(self) -> None:
