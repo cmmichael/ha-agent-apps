@@ -110,8 +110,9 @@ def main(argv: list[str]) -> int:
 
         # 5. Verify agy CLI subcommands & MCP registration are real inside the container
         agy_help = exec_in_container(name, ["agy", "--help"])
+        agy_help_text = agy_help.stdout + agy_help.stderr
         for expected in ("--remote-control", "--hub", "server", "login", "mcp"):
-            assert expected in agy_help.stdout, f"agy --help missing '{expected}'"
+            assert expected in agy_help_text, f"agy --help missing '{expected}'"
 
         agy_login = exec_in_container(name, ["agy", "login", "--status"], check=False)
         assert agy_login.returncode == 1 and "not signed in" in (agy_login.stdout + agy_login.stderr).lower(), (

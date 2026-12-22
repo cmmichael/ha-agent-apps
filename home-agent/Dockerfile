@@ -1,6 +1,8 @@
 ARG BUILD_FROM=ghcr.io/home-assistant/amd64-base-debian:trixie
 FROM ${BUILD_FROM}
 
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
+
 ARG BUILD_ARCH=amd64
 ARG BUILD_VERSION=dev
 
