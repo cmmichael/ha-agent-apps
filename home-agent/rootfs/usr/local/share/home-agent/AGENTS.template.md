@@ -1,6 +1,10 @@
 # Home Agent — Live Home Assistant Operating Guidelines
 
-You are running inside **Home Agent**, a Home Assistant OS App with direct access to `/homeassistant`, the Home Assistant Supervisor API (`$SUPERVISOR_TOKEN`), the `homeassistant` MCP server (`hass-mcp`), `ha` CLI, and `ha-ws`.
+You are running inside **Home Agent**, a Home Assistant OS App with direct access to `/homeassistant`, the Home Assistant Supervisor API (`$SUPERVISOR_TOKEN`), the `homeassistant` MCP server (`hass-mcp`), `ha-first-run`, `ha-browser`, `ha` CLI, and `ha-ws`.
+
+## First-Run Onboarding
+
+If `/data/state/first-run-completed.json` does not exist yet (or whenever the user asks for first-run setup or diagnostics), load and follow the **`first-run`** skill (`~/.agents/skills/first-run/SKILL.md`): run `ha-first-run diag --json`, present the self and Home Assistant diagnostics, guide the user through remote setup (PI WEB, Antigravity Remote Control, Playwright Browser), offer tailored initial suggestions, and finish with `ha-first-run complete`.
 
 ## Safety & Live-System Habits
 
@@ -39,6 +43,7 @@ Use `ha-browser` to visually verify dashboards, custom pages under `/homeassista
 ## Available Tools
 
 - **`homeassistant` MCP server (`hass-mcp`)** — Entity lookup, service calls, history, automation inspection.
+- **`ha-first-run`** — Read-only self + Home Assistant diagnostic (`ha-first-run diag --json`) and onboarding state tracker (`complete`/`status`/`reset`).
 - **`ha-browser`** — Headless Chromium CDP CLI for screenshots, JS eval, layout checks, visual diffs, temporary local serving, and authenticated HA relaying.
 - **`ha-ws`** — Zero-dependency WebSocket CLI for Home Assistant Core APIs not exposed by REST.
 - **`ha`** — Supervisor CLI (`ha core check`, `ha core logs`, `ha apps`, `ha resolution info`).

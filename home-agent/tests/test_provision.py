@@ -18,6 +18,7 @@ from provision import (  # noqa: E402
     render_nginx_config,
     setup_persistent_links,
     sync_agent_instructions,
+    sync_bundled_skills,
     write_runtime_env,
 )
 
@@ -50,8 +51,14 @@ class TestProvision(unittest.TestCase):
             setup_persistent_links(paths)
             self.assertTrue((paths.home_dir / ".gemini").is_symlink())
             self.assertTrue((paths.home_dir / ".pi").is_symlink())
+            self.assertTrue((paths.home_dir / ".agents").is_symlink())
             self.assertTrue((paths.home_dir / ".pi-web").is_symlink())
             self.assertTrue((paths.home_dir / ".config/pi-web").is_symlink())
+
+            sync_bundled_skills(paths)
+            self.assertTrue((paths.gemini_state / "config/skills/first-run/SKILL.md").is_file())
+            self.assertTrue((paths.pi_state / "agent/skills/first-run/SKILL.md").is_file())
+            self.assertTrue((paths.agents_state / "skills/first-run/SKILL.md").is_file())
 
             # Pre-seed an existing user hook to confirm provisioning preserves it
             user_hooks_path = paths.gemini_state / "config/hooks.json"
@@ -74,10 +81,12 @@ class TestProvision(unittest.TestCase):
             agy_hooks = read_json_safe(user_hooks_path)
             self.assertIn("my-custom-hook", agy_hooks)
             self.assertIn("public-hygiene-gate", agy_hooks)
+            self.assertIn("first-run-init", agy_hooks)
             self.assertEqual(
                 agy_hooks["public-hygiene-gate"]["PreToolUse"][0]["matcher"],
                 "run_command",
             )
+            self.assertIn("SessionStart", agy_hooks["first-run-init"])
 
             configure_pi_and_web(opts, paths)
             pi_mcp = read_json_safe(paths.pi_state / "agent/mcp.json")
@@ -87,6 +96,9 @@ class TestProvision(unittest.TestCase):
             pi_ext = paths.pi_state / "agent/extensions/public-hygiene.ts"
             self.assertTrue(pi_ext.is_file())
             self.assertIn("ha-public-hygiene", pi_ext.read_text(encoding="utf-8"))
+            pi_first_run = paths.pi_state / "agent/extensions/first-run.ts"
+            self.assertTrue(pi_first_run.is_file())
+            self.assertIn("first-run", pi_first_run.read_text(encoding="utf-8"))
             pi_web_cfg = read_json_safe(paths.pi_web_config_dir / "config.json")
             self.assertEqual(pi_web_cfg["hostAccess"], {"mode": "restricted", "hosts": ["ha.example.com"]})
             self.assertIn(str(workdir), pi_web_cfg["pathAccess"]["allowedPaths"])

@@ -27,6 +27,7 @@ Run **Google Antigravity (`agy`)** and **Pi Coding Agent (`pi` + `PI WEB`)** ins
 ## Included Tools
 
 - **`hass-mcp`** — Registered as `homeassistant` in both `agy` (`~/.gemini/config/mcp_config.json`) and `pi` (`~/.pi/agent/mcp.json`).
+- **`ha-first-run` + `first-run` skill** — Bundled portable Agent Skill (installed for `agy`, `pi`, and `~/.agents/skills/`) with `SessionStart` / `before_agent_start` init hooks that run read-only self + Home Assistant diagnostics, guide remote access setup, and propose tailored initial next steps on first launch.
 - **`ha-browser`** — Scriptable headless Chromium CDP CLI (no MCP required) that discovers and starts the external **Playwright Browser** App on demand via Supervisor, serves local directories temporarily to the browser only, relays `/api`, `/auth`, and `/api/websocket` with server-side auth (never exposing `$SUPERVISOR_TOKEN` to page JS), enforces a default host allowlist, and provides viewport presets, deterministic time/animation freezing, layout checks, and PNG visual diffing.
 - **`ha-ws`** — Zero-dependency WebSocket CLI for Home Assistant Core APIs (entity/device/area registries, Lovelace dashboards, Energy prefs).
 - **`ha`** — Official Home Assistant Supervisor CLI.

@@ -26,6 +26,7 @@ class RuntimePaths:
     mcp_launcher: pathlib.Path = pathlib.Path("/usr/local/bin/ha-mcp-launch")
     playwright_mcp_launcher: pathlib.Path = pathlib.Path("/usr/local/bin/ha-playwright-mcp-launch")
     hygiene_bin: pathlib.Path = pathlib.Path("/usr/local/bin/ha-public-hygiene")
+    first_run_bin: pathlib.Path = pathlib.Path("/usr/local/bin/ha-first-run")
 
     @property
     def state_dir(self) -> pathlib.Path:
@@ -38,6 +39,10 @@ class RuntimePaths:
     @property
     def pi_state(self) -> pathlib.Path:
         return self.state_dir / "pi"
+
+    @property
+    def agents_state(self) -> pathlib.Path:
+        return self.state_dir / "agents"
 
     @property
     def pi_web_data(self) -> pathlib.Path:
@@ -90,6 +95,7 @@ def setup_persistent_links(paths: RuntimePaths) -> None:
 
     _ensure_symlink(paths.home_dir / ".gemini", paths.gemini_state)
     _ensure_symlink(paths.home_dir / ".pi", paths.pi_state)
+    _ensure_symlink(paths.home_dir / ".agents", paths.agents_state)
     _ensure_symlink(paths.home_dir / ".pi-web", paths.pi_web_data)
     _ensure_symlink(paths.home_dir / ".config" / "pi-web", paths.pi_web_config_dir)
     _ensure_symlink(paths.home_dir / ".config" / "gh", paths.gh_state)
@@ -130,8 +136,28 @@ def sync_agent_instructions(options: AppOptions, paths: RuntimePaths) -> None:
     pi_agents_md.write_text(combined, encoding="utf-8")
 
 
+def sync_bundled_skills(paths: RuntimePaths) -> None:
+    """Install bundled portable Agent Skills for Antigravity, Pi, and ~/.agents/skills."""
+    src_root = paths.share_dir / "skills"
+    if not src_root.is_dir():
+        return
+
+    target_roots = (
+        paths.gemini_state / "config" / "skills",
+        paths.pi_state / "agent" / "skills",
+        paths.agents_state / "skills",
+    )
+    for skill_dir in sorted(src_root.iterdir()):
+        if not skill_dir.is_dir() or not (skill_dir / "SKILL.md").is_file():
+            continue
+        for dst_root in target_roots:
+            dst_dir = dst_root / skill_dir.name
+            dst_dir.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copytree(skill_dir, dst_dir, dirs_exist_ok=True)
+
+
 def configure_antigravity(options: AppOptions, paths: RuntimePaths) -> None:
-    """Configure Antigravity CLI hostname, execution defaults, and Home Assistant MCP."""
+    """Configure Antigravity CLI hostname, execution defaults, MCP servers, and lifecycle hooks."""
     remote_name = options.agy_remote_name or socket.gethostname()
 
     cfg_path = paths.gemini_state / "config" / "config.json"
@@ -194,11 +220,20 @@ def configure_antigravity(options: AppOptions, paths: RuntimePaths) -> None:
             }
         ]
     }
+    hooks["first-run-init"] = {
+        "SessionStart": [
+            {
+                "type": "command",
+                "command": f"{paths.first_run_bin} --agy-session-start",
+                "timeout": 10,
+            }
+        ]
+    }
     write_json_atomic(hooks_path, hooks, mode=0o600)
 
 
 def configure_pi_and_web(options: AppOptions, paths: RuntimePaths) -> None:
-    """Configure Pi Coding Agent MCP, public-hygiene extension, and PI WEB gateway settings."""
+    """Configure Pi Coding Agent MCP, bundled extensions, and PI WEB gateway settings."""
     pi_mcp_path = paths.pi_state / "agent" / "mcp.json"
     pi_mcp = read_json_safe(pi_mcp_path, default={})
     if not isinstance(pi_mcp, dict):
@@ -222,12 +257,14 @@ def configure_pi_and_web(options: AppOptions, paths: RuntimePaths) -> None:
     pi_mcp["mcpServers"] = servers
     write_json_atomic(pi_mcp_path, pi_mcp, mode=0o600)
 
-    ext_src = paths.share_dir / "pi-extensions" / "public-hygiene.ts"
-    if ext_src.is_file():
-        ext_dst = paths.pi_state / "agent" / "extensions" / "public-hygiene.ts"
-        ext_dst.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(ext_src, ext_dst)
-        os.chmod(ext_dst, 0o644)
+    ext_src_dir = paths.share_dir / "pi-extensions"
+    if ext_src_dir.is_dir():
+        ext_dst_dir = paths.pi_state / "agent" / "extensions"
+        ext_dst_dir.mkdir(parents=True, exist_ok=True)
+        for ext_src in sorted(ext_src_dir.glob("*.ts")):
+            ext_dst = ext_dst_dir / ext_src.name
+            shutil.copyfile(ext_src, ext_dst)
+            os.chmod(ext_dst, 0o644)
 
     pi_web_cfg_path = paths.pi_web_config_dir / "config.json"
     pi_web_cfg = read_json_safe(pi_web_cfg_path, default={})
@@ -472,6 +509,7 @@ def provision_all(options: AppOptions, paths: RuntimePaths = RuntimePaths()) -> 
     """Run all boot provisioning steps safely, returning the nginx config path."""
     run_step("persistent state links", lambda: setup_persistent_links(paths))
     run_step("agent instructions", lambda: sync_agent_instructions(options, paths))
+    run_step("bundled agent skills", lambda: sync_bundled_skills(paths))
     run_step("antigravity config", lambda: configure_antigravity(options, paths))
     run_step("pi & pi-web config", lambda: configure_pi_and_web(options, paths))
     run_step("runtime environment", lambda: write_runtime_env(options, paths))

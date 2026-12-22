@@ -151,6 +151,7 @@ RUN chmod 0755 \
         /usr/local/bin/ha-playwright-mcp-launch \
         /usr/local/bin/ha-ws \
         /usr/local/bin/ha-browser \
+        /usr/local/bin/ha-first-run \
         /usr/local/bin/ha-git-guard \
         /usr/local/bin/ha-public-hygiene \
         /usr/local/share/home-agent/git-hooks/pre-commit \

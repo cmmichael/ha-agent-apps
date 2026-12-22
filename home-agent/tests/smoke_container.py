@@ -178,6 +178,29 @@ def main(argv: list[str]) -> int:
         hook_out = json.loads(hook_res.stdout)
         assert hook_out.get("decision") == "deny", f"Expected hygiene hook deny, got: {hook_out}"
 
+        # 9. Verify first-run skill, init hooks, and live diagnostic CLI under AppArmor
+        assert "first-run-init" in hooks_cfg, f"Missing first-run-init in hooks.json: {hooks_cfg}"
+        for skill_path in (
+            "/root/.gemini/config/skills/first-run/SKILL.md",
+            "/root/.pi/agent/skills/first-run/SKILL.md",
+            "/root/.agents/skills/first-run/SKILL.md",
+        ):
+            skill_text = exec_in_container(name, ["cat", skill_path]).stdout
+            assert "name: first-run" in skill_text, f"Invalid first-run skill at {skill_path}"
+        pi_first_run_ext = exec_in_container(name, ["cat", "/root/.pi/agent/extensions/first-run.ts"]).stdout
+        assert "first-run" in pi_first_run_ext, "Missing Pi first-run extension"
+
+        fr_diag = json.loads(exec_in_container(name, ["ha-first-run", "diag", "--json"]).stdout)
+        assert fr_diag["self"]["status_api_reachable"] is True, fr_diag
+        assert fr_diag["first_run_completed"] is False, fr_diag
+        assert isinstance(fr_diag["suggestions"], list) and fr_diag["suggestions"], fr_diag
+        fr_hook_before = json.loads(exec_in_container(name, ["ha-first-run", "--agy-session-start"]).stdout)
+        assert "injectSteps" in fr_hook_before, fr_hook_before
+        exec_in_container(name, ["ha-first-run", "complete", "--notes", "smoke"])
+        fr_hook_after = json.loads(exec_in_container(name, ["ha-first-run", "--agy-session-start"]).stdout)
+        assert fr_hook_after == {}, fr_hook_after
+        exec_in_container(name, ["ha-first-run", "reset"])
+
         print("[OK] Hardened Docker smoke test passed:")
         if args.apparmor:
             print(f"     AppArmor enforced: {args.apparmor} (enforce)")

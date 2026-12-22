@@ -1,0 +1,737 @@
+#!/usr/bin/env python3
+"""First-run diagnostic, onboarding state tracker, and AGY SessionStart hook for Home Agent.
+
+Subcommands:
+  ha-first-run diag [--json] [--section self|remote|hass|all]   Read-only self + Home Assistant diagnostic
+  ha-first-run status [--json]                                  Check whether first-run onboarding completed
+  ha-first-run complete [--notes "..."]                         Mark first-run onboarding complete
+  ha-first-run reset                                            Clear completion marker to re-run onboarding
+  ha-first-run --agy-session-start                              Antigravity SessionStart hook JSON adapter
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import datetime
+import json
+import os
+import pathlib
+import platform
+import re
+import shutil
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from typing import Any
+
+# Support both installed container path (/usr/local/lib/home-agent) and repo-local execution
+_INSTALLED_LIB = pathlib.Path("/usr/local/lib/home-agent")
+_LOCAL_LIB = pathlib.Path(__file__).resolve().parents[1] / "lib/home-agent"
+for _cand in (_LOCAL_LIB, _INSTALLED_LIB):
+    if _cand.is_dir() and str(_cand) not in sys.path:
+        sys.path.insert(0, str(_cand))
+
+from browser_discovery import probe_browser_status  # noqa: E402
+from config import AppOptions, load_options, read_json_safe, write_json_atomic  # noqa: E402
+
+DEFAULT_MARKER_PATH = pathlib.Path("/data/state/first-run-completed.json")
+DEFAULT_STATUS_API_URL = "http://127.0.0.1:8098/api/status"
+DEFAULT_SUPERVISOR_URL = "http://supervisor"
+
+LOG_ERROR_RE = re.compile(r"\b(ERROR|WARNING)\s+\([^)]+\)\s+\[([^\]]+)\]")
+PERSONAL_ENTITY_PREFIXES = ("person.", "device_tracker.", "notify.mobile_app_")
+
+
+def marker_path() -> pathlib.Path:
+    raw = os.environ.get("HOME_AGENT_FIRST_RUN_MARKER", "").strip()
+    return pathlib.Path(raw) if raw else DEFAULT_MARKER_PATH
+
+
+def _http_get_json(url: str, *, token: str = "", timeout: float = 5.0) -> Any:
+    headers = {"Accept": "application/json"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _http_get_text(url: str, *, token: str = "", timeout: float = 5.0) -> str:
+    headers = {"Accept": "text/plain"}
+    if token:
+        headers["Authorization"] = f"Bearer {token}"
+    req = urllib.request.Request(url, headers=headers)
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8", errors="replace")
+
+
+def _run_quick(cmd: list[str], *, timeout: float = 6.0) -> tuple[int, str]:
+    try:
+        res = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
+        return res.returncode, (res.stdout or res.stderr).strip()
+    except Exception as exc:
+        return 127, str(exc)
+
+
+def _read_meminfo_mb() -> dict[str, int | None]:
+    total_kb: int | None = None
+    avail_kb: int | None = None
+    try:
+        for line in pathlib.Path("/proc/meminfo").read_text(encoding="utf-8").splitlines():
+            if line.startswith("MemTotal:"):
+                total_kb = int(line.split()[1])
+            elif line.startswith("MemAvailable:"):
+                avail_kb = int(line.split()[1])
+    except OSError:
+        pass
+    return {
+        "total_mb": total_kb // 1024 if total_kb is not None else None,
+        "available_mb": avail_kb // 1024 if avail_kb is not None else None,
+    }
+
+
+def _disk_usage_gb(path: pathlib.Path) -> dict[str, float | None]:
+    try:
+        target = path if path.exists() else pathlib.Path("/")
+        usage = shutil.disk_usage(target)
+        return {
+            "total_gb": round(usage.total / (1024**3), 2),
+            "free_gb": round(usage.free / (1024**3), 2),
+        }
+    except OSError:
+        return {"total_gb": None, "free_gb": None}
+
+
+def _apparmor_profile() -> str:
+    for p in ("/proc/1/attr/current", "/proc/self/attr/current"):
+        try:
+            text = pathlib.Path(p).read_text(encoding="utf-8", errors="replace").strip()
+            if text:
+                return text
+        except OSError:
+            continue
+    return "unknown"
+
+
+def _git_repo_info(work_dir: pathlib.Path) -> dict[str, Any]:
+    if not work_dir.is_dir():
+        return {"exists": False, "is_git_repo": False, "hooks_path": "", "has_pre_commit_hook": False}
+    rc, _ = _run_quick(["git", "-C", str(work_dir), "rev-parse", "--is-inside-work-tree"])
+    if rc != 0:
+        return {"exists": True, "is_git_repo": False, "hooks_path": "", "has_pre_commit_hook": False}
+    _, hooks_path = _run_quick(["git", "-C", str(work_dir), "config", "--local", "--get", "core.hooksPath"])
+    has_default_hook = (work_dir / ".git" / "hooks" / "pre-commit").is_file()
+    return {
+        "exists": True,
+        "is_git_repo": True,
+        "hooks_path": hooks_path,
+        "has_pre_commit_hook": bool(hooks_path or has_default_hook),
+    }
+
+
+def collect_self_diag(
+    options: AppOptions,
+    *,
+    home_dir: pathlib.Path | None = None,
+    data_dir: pathlib.Path = pathlib.Path("/data"),
+    status_api_url: str | None = None,
+) -> dict[str, Any]:
+    """Inspect Home Agent itself: services, harnesses, tools, hooks, AppArmor, and resources."""
+    home = home_dir or pathlib.Path(os.environ.get("HOME", "/root"))
+    work_dir = pathlib.Path(options.working_directory)
+    api_url = (status_api_url or os.environ.get("HOME_AGENT_STATUS_API_URL") or DEFAULT_STATUS_API_URL).strip()
+
+    live_status: dict[str, Any] = {}
+    status_api_ok = False
+    try:
+        raw = _http_get_json(api_url, timeout=3.0)
+        if isinstance(raw, dict):
+            live_status = raw
+            status_api_ok = True
+    except Exception:
+        pass
+
+    agy_ver = live_status.get("versions", {}).get("agy") if status_api_ok else None
+    pi_ver = live_status.get("versions", {}).get("pi") if status_api_ok else None
+    if not agy_ver:
+        rc, out = _run_quick(["agy", "--version"])
+        agy_ver = out.splitlines()[0] if rc == 0 and out else "unavailable"
+    if not pi_ver:
+        rc, out = _run_quick(["pi", "--version"])
+        pi_ver = out.splitlines()[0] if rc == 0 and out else "unavailable"
+
+    if status_api_ok and isinstance(live_status.get("harnesses", {}).get("antigravity"), dict):
+        agy_signed_in = bool(live_status["harnesses"]["antigravity"].get("signed_in"))
+    else:
+        rc, _ = _run_quick(["agy", "login", "--status"])
+        agy_signed_in = rc == 0
+
+    gh_rc, _ = _run_quick(["gh", "auth", "status"])
+    gh_authenticated = gh_rc == 0
+
+    pi_auth_file = home / ".pi" / "agent" / "auth.json"
+    pi_auth_configured = bool(options.gemini_api_key or os.environ.get("GEMINI_API_KEY") or (pi_auth_file.is_file() and pi_auth_file.stat().st_size > 2))
+
+    agy_hooks_path = home / ".gemini" / "config" / "hooks.json"
+    agy_hooks = read_json_safe(agy_hooks_path, default={})
+    pi_hygiene_ext = (home / ".pi" / "agent" / "extensions" / "public-hygiene.ts").is_file()
+    user_notes_path = work_dir / ".home-agent" / "AGENTS.user.md"
+    user_notes_customized = False
+    if user_notes_path.is_file():
+        body = user_notes_path.read_text(encoding="utf-8", errors="replace")
+        user_notes_customized = "Add house-specific conventions" not in body or len(body.splitlines()) > 6
+
+    denylist_path = data_dir / "state" / "public-hygiene-denylist.txt"
+
+    browser_info = live_status.get("browser") if status_api_ok and isinstance(live_status.get("browser"), dict) else probe_browser_status(options)
+
+    app_version = "dev"
+    ver_file = pathlib.Path("/etc/home-agent-version")
+    if ver_file.is_file():
+        app_version = ver_file.read_text(encoding="utf-8", errors="replace").strip() or "dev"
+
+    return {
+        "app_version": app_version,
+        "arch": platform.machine(),
+        "cpu_count": os.cpu_count() or 1,
+        "memory": _read_meminfo_mb(),
+        "disk_data": _disk_usage_gb(data_dir),
+        "disk_homeassistant": _disk_usage_gb(work_dir),
+        "apparmor": _apparmor_profile(),
+        "status_api_reachable": status_api_ok,
+        "harnesses": {
+            "agy": {
+                "version": agy_ver,
+                "signed_in": agy_signed_in,
+                "default_mode": options.agy_default_mode,
+                "remote_control_enabled": options.enable_agy_remote_control,
+                "remote_control_state": live_status.get("harnesses", {}).get("antigravity", {}).get("remote_control_state", "unknown"),
+                "remote_name": options.agy_remote_name or platform.node(),
+                "hub_enabled": options.enable_agy_hub,
+                "public_hygiene_hook": isinstance(agy_hooks, dict) and "public-hygiene-gate" in agy_hooks,
+                "first_run_hook": isinstance(agy_hooks, dict) and "first-run-init" in agy_hooks,
+            },
+            "pi": {
+                "version": pi_ver,
+                "pi_web_enabled": options.enable_pi_web,
+                "pi_web_sessiond": live_status.get("harnesses", {}).get("pi_web", {}).get("sessiond", "unknown"),
+                "pi_web_server": live_status.get("harnesses", {}).get("pi_web", {}).get("server", "unknown"),
+                "pi_web_allowed_hosts_count": len(options.pi_web_allowed_hosts),
+                "provider_auth_detected": pi_auth_configured,
+                "gemini_api_key_configured": bool(options.gemini_api_key or os.environ.get("GEMINI_API_KEY")),
+                "public_hygiene_extension": pi_hygiene_ext,
+            },
+            "terminal": {
+                "state": live_status.get("harnesses", {}).get("terminal", {}).get("state", "unknown"),
+                "persistence": options.terminal_persistence,
+            },
+        },
+        "tools": {
+            "ha_mcp_enabled": options.enable_ha_mcp,
+            "playwright_mcp_enabled": options.enable_playwright_mcp,
+            "ha_ws_available": bool(shutil.which("ha-ws")),
+            "ha_cli_available": bool(shutil.which("ha")),
+            "ha_browser_available": bool(shutil.which("ha-browser")),
+            "gh_available": bool(shutil.which("gh")),
+            "gh_authenticated": gh_authenticated,
+            "browser": browser_info,
+        },
+        "workspace": {
+            "working_directory": str(work_dir),
+            "git": _git_repo_info(work_dir),
+            "agents_user_md_customized": user_notes_customized,
+            "public_hygiene_denylist_configured": denylist_path.is_file(),
+        },
+        "first_run_completed": marker_path().is_file(),
+    }
+
+
+def collect_hass_diag(
+    options: AppOptions,
+    *,
+    supervisor_url: str | None = None,
+    token: str | None = None,
+) -> dict[str, Any]:
+    """Inspect Home Assistant Supervisor, Core config, entities, resolution issues, and error logs (read-only)."""
+    sup_url = (supervisor_url or os.environ.get("HA_SUPERVISOR_URL") or DEFAULT_SUPERVISOR_URL).rstrip("/")
+    tok = (token if token is not None else (os.environ.get("SUPERVISOR_TOKEN") or os.environ.get("HA_TOKEN") or "")).strip()
+    work_dir = pathlib.Path(options.working_directory)
+
+    result: dict[str, Any] = {
+        "supervisor_reachable": False,
+        "token_present": bool(tok),
+        "core": {},
+        "supervisor": {},
+        "host": {},
+        "resolution": {"issues": [], "unhealthy": [], "unsupported": []},
+        "apps": {"total": 0, "updates_available": [], "playwright_browser_installed": False},
+        "entities": {
+            "total": 0,
+            "top_domains": {},
+            "unavailable_count": 0,
+            "unknown_count": 0,
+            "unavailable_by_domain": {},
+            "disabled_or_off_automations": 0,
+            "active_persistent_notifications": 0,
+        },
+        "logs": {"error_lines": 0, "warning_lines": 0, "top_error_components": {}},
+        "config_files": {
+            "configuration_yaml": (work_dir / "configuration.yaml").is_file(),
+            "automations_yaml": (work_dir / "automations.yaml").is_file(),
+            "scripts_yaml": (work_dir / "scripts.yaml").is_file(),
+            "secrets_yaml": (work_dir / "secrets.yaml").is_file(),
+            "custom_components_count": (
+                sum(1 for p in (work_dir / "custom_components").iterdir() if p.is_dir() and not p.name.startswith("."))
+                if (work_dir / "custom_components").is_dir()
+                else 0
+            ),
+        },
+        "notes": [],
+    }
+
+    if not tok:
+        result["notes"].append("SUPERVISOR_TOKEN is not set; skipped live Home Assistant API queries.")
+        return result
+
+    # 1. Core info & config
+    try:
+        core_info = _http_get_json(f"{sup_url}/core/info", token=tok).get("data", {})
+        result["supervisor_reachable"] = True
+        result["core"] = {
+            "version": core_info.get("version"),
+            "version_latest": core_info.get("version_latest"),
+            "update_available": bool(core_info.get("update_available")),
+            "boot": core_info.get("boot"),
+            "ssl": bool(core_info.get("ssl")),
+        }
+    except Exception as exc:
+        result["notes"].append(f"Could not read /core/info: {exc}")
+
+    try:
+        core_cfg = _http_get_json(f"{sup_url}/core/api/config", token=tok)
+        if isinstance(core_cfg, dict):
+            result["supervisor_reachable"] = True
+            ext_url = str(core_cfg.get("external_url") or "").strip()
+            int_url = str(core_cfg.get("internal_url") or "").strip()
+            result["core"].update({
+                "state": core_cfg.get("state"),
+                "safe_mode": bool(core_cfg.get("safe_mode")),
+                "components_count": len(core_cfg.get("components") or []),
+                "external_url_configured": bool(ext_url),
+                "internal_url_configured": bool(int_url),
+                "nabu_casa_configured": ".ui.nabu.casa" in ext_url.lower(),
+                "cloud_component_loaded": "cloud" in (core_cfg.get("components") or []),
+            })
+    except Exception as exc:
+        result["notes"].append(f"Could not read /core/api/config: {exc}")
+
+    # 2. Supervisor, Host, and Resolution Center
+    try:
+        sup_info = _http_get_json(f"{sup_url}/supervisor/info", token=tok).get("data", {})
+        result["supervisor"] = {
+            "version": sup_info.get("version"),
+            "healthy": sup_info.get("healthy"),
+            "supported": sup_info.get("supported"),
+            "channel": sup_info.get("channel"),
+        }
+    except Exception:
+        pass
+
+    try:
+        host_info = _http_get_json(f"{sup_url}/host/info", token=tok).get("data", {})
+        result["host"] = {
+            "operating_system": host_info.get("operating_system"),
+            "chassis": host_info.get("chassis"),
+            "disk_used_gb": host_info.get("disk_used"),
+            "disk_free_gb": host_info.get("disk_free"),
+        }
+    except Exception:
+        pass
+
+    try:
+        res_info = _http_get_json(f"{sup_url}/resolution/info", token=tok).get("data", {})
+        issues = res_info.get("issues") or []
+        result["resolution"] = {
+            "issues": [
+                {"type": i.get("type"), "context": i.get("context"), "reference": i.get("reference")}
+                for i in issues[:15]
+                if isinstance(i, dict)
+            ],
+            "unhealthy": list(res_info.get("unhealthy") or []),
+            "unsupported": list(res_info.get("unsupported") or []),
+        }
+    except Exception:
+        pass
+
+    # 3. Installed Apps / Add-ons
+    try:
+        addons_data = _http_get_json(f"{sup_url}/addons", token=tok).get("data", {})
+        addons = addons_data.get("addons") or []
+        if isinstance(addons, list):
+            updates = [
+                str(a.get("name") or a.get("slug"))
+                for a in addons
+                if isinstance(a, dict) and a.get("update_available")
+            ]
+            has_pw = any(
+                isinstance(a, dict) and "playwright-browser" in str(a.get("slug") or "").lower()
+                for a in addons
+            )
+            result["apps"] = {
+                "total": len(addons),
+                "updates_available": updates[:15],
+                "playwright_browser_installed": has_pw,
+            }
+    except Exception:
+        pass
+
+    # 4. Live Entity Inventory (aggregated counts only — no personal entity IDs)
+    try:
+        states = _http_get_json(f"{sup_url}/core/api/states", token=tok)
+        if isinstance(states, list):
+            domain_counts: collections.Counter[str] = collections.Counter()
+            unavail_domains: collections.Counter[str] = collections.Counter()
+            unavailable = 0
+            unknown = 0
+            off_automations = 0
+            notifications = 0
+
+            for st in states:
+                if not isinstance(st, dict):
+                    continue
+                eid = str(st.get("entity_id") or "")
+                state = str(st.get("state") or "")
+                domain = eid.split(".", 1)[0] if "." in eid else "other"
+                domain_counts[domain] += 1
+                if state == "unavailable":
+                    unavailable += 1
+                    if not eid.startswith(PERSONAL_ENTITY_PREFIXES):
+                        unavail_domains[domain] += 1
+                elif state == "unknown":
+                    unknown += 1
+                if domain == "automation" and state == "off":
+                    off_automations += 1
+                if domain == "persistent_notification":
+                    notifications += 1
+
+            result["entities"] = {
+                "total": len(states),
+                "top_domains": dict(domain_counts.most_common(12)),
+                "unavailable_count": unavailable,
+                "unknown_count": unknown,
+                "unavailable_by_domain": dict(unavail_domains.most_common(8)),
+                "disabled_or_off_automations": off_automations,
+                "active_persistent_notifications": notifications,
+            }
+    except Exception as exc:
+        result["notes"].append(f"Could not read /core/api/states: {exc}")
+
+    # 5. Core Log Error/Warning Summary (counts + component names only, never raw log lines)
+    try:
+        logs_text = _http_get_text(f"{sup_url}/core/logs", token=tok, timeout=6.0)
+        errors = 0
+        warnings = 0
+        err_components: collections.Counter[str] = collections.Counter()
+        for line in logs_text.splitlines()[-1500:]:
+            m = LOG_ERROR_RE.search(line)
+            if not m:
+                continue
+            level, comp = m.group(1), m.group(2)
+            if level == "ERROR":
+                errors += 1
+                err_components[comp] += 1
+            elif level == "WARNING":
+                warnings += 1
+        result["logs"] = {
+            "error_lines": errors,
+            "warning_lines": warnings,
+            "top_error_components": dict(err_components.most_common(8)),
+        }
+    except Exception:
+        pass
+
+    return result
+
+
+def build_remote_setup_summary(self_diag: dict[str, Any], hass_diag: dict[str, Any]) -> dict[str, Any]:
+    """Summarize remote UI readiness for PI WEB (HA Ingress) and Antigravity Remote Control."""
+    agy = self_diag["harnesses"]["agy"]
+    pi = self_diag["harnesses"]["pi"]
+    core = hass_diag.get("core") or {}
+
+    return {
+        "pi_web_over_ingress": {
+            "enabled": pi["pi_web_enabled"],
+            "running": pi["pi_web_server"] == "running" and pi["pi_web_sessiond"] == "running",
+            "provider_auth_ready": pi["provider_auth_detected"],
+            "ha_external_access_detected": bool(core.get("external_url_configured") or core.get("nabu_casa_configured")),
+            "next_step": (
+                "Ready — open PI WEB in the Home Agent sidebar and add /homeassistant."
+                if pi["pi_web_enabled"] and pi["provider_auth_detected"]
+                else "Set `gemini_api_key` in Home Agent Configuration or run `pi` -> `/login` in Terminal."
+            ),
+        },
+        "antigravity_remote_control": {
+            "enabled": agy["remote_control_enabled"],
+            "signed_in": agy["signed_in"],
+            "state": agy["remote_control_state"],
+            "default_mode": agy["default_mode"],
+            "machine_name": agy["remote_name"],
+            "next_step": (
+                "Ready — open https://antigravity.google.com or Antigravity Mobile to connect."
+                if agy["remote_control_enabled"] and agy["signed_in"]
+                else (
+                    "Open the Terminal tab and run `agy login --no-browser` to link your Google Account."
+                    if agy["remote_control_enabled"]
+                    else "Opt-in: set `enable_agy_remote_control: true` in Home Agent Configuration, restart, then run `agy login --no-browser` in Terminal."
+                )
+            ),
+        },
+        "github_cli": {
+            "authenticated": self_diag["tools"]["gh_authenticated"],
+            "next_step": (
+                "Ready for PRs and repository sync."
+                if self_diag["tools"]["gh_authenticated"]
+                else "Optional: run `gh auth login` in Terminal if you want agents to create PRs or sync GitHub repos."
+            ),
+        },
+    }
+
+
+def build_suggestions(self_diag: dict[str, Any], hass_diag: dict[str, Any], remote: dict[str, Any]) -> list[dict[str, str]]:
+    """Generate concrete, prioritized initial suggestions from the live diagnostic findings."""
+    suggestions: list[dict[str, str]] = []
+
+    # High-priority Home Assistant health findings
+    sup = hass_diag.get("supervisor") or {}
+    res = hass_diag.get("resolution") or {}
+    if sup.get("healthy") is False or res.get("issues"):
+        count = len(res.get("issues") or [])
+        suggestions.append({
+            "priority": "high",
+            "category": "hass",
+            "title": f"Review {count or 'active'} Home Assistant Supervisor resolution issue(s)",
+            "detail": "Supervisor reported active health or resolution issues that should be inspected before making config changes.",
+            "next_step": "Run `ha resolution info` and inspect the reported items with the user.",
+        })
+
+    if (hass_diag.get("core") or {}).get("safe_mode"):
+        suggestions.append({
+            "priority": "high",
+            "category": "hass",
+            "title": "Home Assistant Core is running in Safe Mode",
+            "detail": "Core booted in safe mode due to a configuration or custom component failure.",
+            "next_step": "Run `ha core check` and `ha core logs` to diagnose and resolve the startup error.",
+        })
+
+    # Remote access onboarding
+    if not remote["pi_web_over_ingress"]["provider_auth_ready"]:
+        suggestions.append({
+            "priority": "high",
+            "category": "remote",
+            "title": "Configure a model provider for Pi / PI WEB",
+            "detail": "No Gemini API key or Pi OAuth credential was detected yet.",
+            "next_step": "Add `gemini_api_key` in Home Agent Configuration (or run `pi` -> `/login` in Terminal) to start multi-session chats in PI WEB.",
+        })
+
+    if not remote["antigravity_remote_control"]["enabled"] or not remote["antigravity_remote_control"]["signed_in"]:
+        suggestions.append({
+            "priority": "medium",
+            "category": "remote",
+            "title": "Set up Antigravity Remote Control (optional, zero inbound ports)",
+            "detail": remote["antigravity_remote_control"]["next_step"],
+            "next_step": "Ask the user if they want web/mobile access via antigravity.google.com and walk them through opting in.",
+        })
+
+    # Companion headless browser
+    browser_state = (self_diag["tools"].get("browser") or {}).get("state", "unknown")
+    if browser_state == "not_installed" and not (hass_diag.get("apps") or {}).get("playwright_browser_installed"):
+        suggestions.append({
+            "priority": "medium",
+            "category": "self",
+            "title": "Install companion Playwright Browser App for visual verification",
+            "detail": "No `playwright-browser` App was found; `ha-browser` needs it for dashboard/card screenshots, WebGL checks, and layout diffs.",
+            "next_step": "Install Playwright Browser from the HA Agent Apps repository (leave it on manual boot; Home Agent starts it on demand).",
+        })
+
+    # Git version control & ha-git-guard for /homeassistant
+    git_info = self_diag["workspace"]["git"]
+    if not git_info.get("is_git_repo"):
+        suggestions.append({
+            "priority": "medium",
+            "category": "workflow",
+            "title": "Initialize Git version control in /homeassistant",
+            "detail": "/homeassistant is not currently a Git repository, making rollback of automation/YAML edits harder.",
+            "next_step": "Offer to initialize a local Git repo with a safe `.gitignore` and enable `ha-git-guard install /homeassistant`.",
+        })
+    elif not git_info.get("has_pre_commit_hook"):
+        suggestions.append({
+            "priority": "medium",
+            "category": "workflow",
+            "title": "Enable ha-git-guard pre-commit protection",
+            "detail": "/homeassistant is a Git repo without an active pre-commit hook.",
+            "next_step": "Run `ha-git-guard install /homeassistant` to block secrets and YAML/JSON syntax errors before commits.",
+        })
+
+    # Home Assistant operational cleanup suggestions
+    ents = hass_diag.get("entities") or {}
+    if int(ents.get("active_persistent_notifications") or 0) > 0:
+        suggestions.append({
+            "priority": "medium",
+            "category": "hass",
+            "title": f"Inspect {ents['active_persistent_notifications']} active Home Assistant notification(s)",
+            "detail": "Unread persistent notifications often indicate failed integrations, login attempts, or broken automations.",
+            "next_step": "Query `persistent_notification.*` via `hass-mcp` and summarize them for the user.",
+        })
+
+    if int(ents.get("unavailable_count") or 0) >= 10:
+        suggestions.append({
+            "priority": "medium",
+            "category": "hass",
+            "title": f"Triage {ents['unavailable_count']} unavailable entities",
+            "detail": f"Top affected domains: {ents.get('unavailable_by_domain', {})}.",
+            "next_step": "Offer to audit stale integrations or offline devices and clean up orphaned entities.",
+        })
+
+    logs = hass_diag.get("logs") or {}
+    if int(logs.get("error_lines") or 0) > 0:
+        top_comps = ", ".join(list((logs.get("top_error_components") or {}).keys())[:3]) or "multiple components"
+        suggestions.append({
+            "priority": "medium",
+            "category": "hass",
+            "title": f"Investigate {logs['error_lines']} Home Assistant Core error log line(s)",
+            "detail": f"Most frequent error sources: {top_comps}.",
+            "next_step": "Offer to inspect the top failing integration with `ha core logs`.",
+        })
+
+    # Personalization & PR hygiene
+    if not self_diag["workspace"]["agents_user_md_customized"]:
+        suggestions.append({
+            "priority": "low",
+            "category": "workflow",
+            "title": "Personalize /homeassistant/.home-agent/AGENTS.user.md",
+            "detail": "Capture house-specific naming conventions, quiet hours, and do-not-touch devices once so both agy and pi follow them.",
+            "next_step": "Ask the user for 2-3 house rules to record in AGENTS.user.md (and optional private terms for `/data/state/public-hygiene-denylist.txt`).",
+        })
+
+    return suggestions
+
+
+def run_agy_session_start() -> int:
+    """Antigravity SessionStart hook: inject one-time first-run reminder until completed."""
+    try:
+        if marker_path().is_file():
+            print("{}")
+            return 0
+        msg = (
+            "First-run onboarding has not been completed on this Home Agent instance yet "
+            f"({marker_path()} is absent). Load and follow the `first-run` skill to run "
+            "`ha-first-run diag --json`, guide the user through remote setup (PI WEB, "
+            "Antigravity Remote Control, Playwright Browser), summarize the self and Home Assistant "
+            "diagnostics with initial suggestions, and run `ha-first-run complete` once reviewed."
+        )
+        print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}))
+        return 0
+    except Exception:
+        print("{}")
+        return 0
+
+
+def cmd_diag(args: argparse.Namespace) -> int:
+    opts = load_options()
+    self_diag = collect_self_diag(opts) if args.section in ("all", "self", "remote") else {}
+    hass_diag = collect_hass_diag(opts) if args.section in ("all", "hass", "remote") else {}
+    remote = build_remote_setup_summary(self_diag, hass_diag) if args.section in ("all", "remote") else {}
+    suggestions = build_suggestions(self_diag, hass_diag, remote) if args.section == "all" else []
+
+    report = {
+        "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "first_run_completed": marker_path().is_file(),
+        "self": self_diag,
+        "remote_setup": remote,
+        "home_assistant": hass_diag,
+        "suggestions": suggestions,
+    }
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    mpath = marker_path()
+    data = read_json_safe(mpath, default={}) if mpath.is_file() else {}
+    out = {
+        "completed": mpath.is_file(),
+        "marker_path": str(mpath),
+        "details": data if isinstance(data, dict) else {},
+    }
+    print(json.dumps(out, indent=2) if args.json else json.dumps(out))
+    return 0
+
+
+def cmd_complete(args: argparse.Namespace) -> int:
+    mpath = marker_path()
+    ver_file = pathlib.Path("/etc/home-agent-version")
+    app_ver = ver_file.read_text(encoding="utf-8", errors="replace").strip() if ver_file.is_file() else "dev"
+    payload = {
+        "completed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "app_version": app_ver,
+        "notes": args.notes or "",
+    }
+    write_json_atomic(mpath, payload, mode=0o644)
+    print(json.dumps({"completed": True, "marker_path": str(mpath), **payload}, indent=2))
+    return 0
+
+
+def cmd_reset(_args: argparse.Namespace) -> int:
+    mpath = marker_path()
+    mpath.unlink(missing_ok=True)
+    print(json.dumps({"completed": False, "marker_path": str(mpath)}))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="ha-first-run",
+        description="First-run self & Home Assistant diagnostic and onboarding state CLI.",
+    )
+    parser.add_argument(
+        "--agy-session-start",
+        action="store_true",
+        help="Run as an Antigravity SessionStart hook (prints JSON to stdout)",
+    )
+    sub = parser.add_subparsers(dest="command")
+
+    p_diag = sub.add_parser("diag", help="Run read-only self, remote-setup, and Home Assistant diagnostics")
+    p_diag.add_argument("--section", choices=("all", "self", "remote", "hass"), default="all")
+    p_diag.add_argument("--json", action="store_true", help="Emit JSON (default output format)")
+    p_diag.set_defaults(func=cmd_diag)
+
+    p_stat = sub.add_parser("status", help="Show whether first-run onboarding has been completed")
+    p_stat.add_argument("--json", action="store_true", help="Pretty-print JSON")
+    p_stat.set_defaults(func=cmd_status)
+
+    p_done = sub.add_parser("complete", help="Mark first-run onboarding complete")
+    p_done.add_argument("--notes", default="", help="Optional summary note")
+    p_done.set_defaults(func=cmd_complete)
+
+    p_rst = sub.add_parser("reset", help="Reset first-run completion state")
+    p_rst.set_defaults(func=cmd_reset)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.agy_session_start:
+        return run_agy_session_start()
+    if not args.command:
+        parser.print_help()
+        return 2
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
