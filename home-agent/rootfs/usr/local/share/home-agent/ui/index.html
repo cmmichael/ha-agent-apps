@@ -200,8 +200,8 @@
     }
 
     .tab-agy-icon {
-      width: 15px;
-      height: 14px;
+      width: 19px;
+      height: 18px;
       flex-shrink: 0;
       display: block;
     }
@@ -374,8 +374,8 @@
     }
 
     .surface-card.setup-active .hero-mark-svg {
-      width: 38px;
-      height: 36px;
+      width: 46px;
+      height: 44px;
     }
 
     .surface-card.setup-active .hero-title {
@@ -388,7 +388,8 @@
       font-size: 13.5px;
     }
 
-    .surface-card.setup-active .hero-footnote {
+    .surface-card.setup-active .hero-footnote,
+    .surface-card.setup-active .hero-audit-opt {
       display: none;
     }
 
@@ -446,10 +447,9 @@
     }
 
     .hero-mark-svg {
-      width: 58px;
-      height: 54px;
+      width: 70px;
+      height: 66px;
       display: block;
-      filter: drop-shadow(0 6px 14px rgba(49, 134, 255, 0.24));
       transition: width 220ms ease, height 220ms ease;
     }
 
@@ -532,8 +532,8 @@
     }
 
     .hero-signin-btn .btn-agy-svg {
-      width: 26px;
-      height: 24px;
+      width: 32px;
+      height: 30px;
       flex-shrink: 0;
       display: block;
     }
@@ -550,11 +550,40 @@
       opacity: 1;
     }
 
+    .hero-audit-opt {
+      margin: 16px auto 0;
+      padding: 6px 12px;
+      border-radius: 9px;
+      display: inline-flex;
+      align-items: center;
+      gap: 9px;
+      font-size: 13px;
+      line-height: 1.4;
+      color: var(--text-secondary);
+      cursor: pointer;
+      user-select: none;
+      transition: background 140ms ease, color 140ms ease;
+    }
+
+    .hero-audit-opt:hover {
+      background: var(--surface-subtle);
+      color: var(--text);
+    }
+
+    .hero-audit-opt input[type="checkbox"] {
+      width: 15px;
+      height: 15px;
+      margin: 0;
+      accent-color: var(--accent);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
     .hero-footnote {
-      margin: 18px 0 0;
+      margin: 10px 0 0;
       max-width: 580px;
-      font-size: 12.5px;
-      line-height: 1.6;
+      font-size: 12px;
+      line-height: 1.55;
       color: var(--muted);
     }
 
@@ -647,8 +676,8 @@
     }
 
     .connected-emblem svg {
-      width: 32px;
-      height: 30px;
+      width: 40px;
+      height: 38px;
       display: block;
     }
 
@@ -1247,37 +1276,6 @@
       .user-chip .meta-muted { flex-basis: 100%; padding-left: 30px; margin-top: -3px; }
     }
 
-    .hero-disclosure {
-      margin: 14px auto 0;
-      max-width: 520px;
-      padding: 10px 14px;
-      border-radius: 10px;
-      background: var(--surface-alt);
-      border: 1px solid var(--border);
-      font-size: 12px;
-      line-height: 1.5;
-      color: var(--text-muted);
-      text-align: left;
-    }
-
-    .hero-disclosure strong {
-      color: var(--text);
-      font-weight: 600;
-    }
-
-    .hero-disclosure code {
-      font-size: 11px;
-      padding: 1px 5px;
-      border-radius: 4px;
-      background: var(--surface);
-      border: 1px solid var(--border);
-      color: var(--text);
-    }
-
-    .hero-disclosure.hidden {
-      display: none;
-    }
-
     .modal-backdrop {
       position: fixed;
       inset: 0;
@@ -1452,14 +1450,14 @@
 
       <nav class="tabs" role="tablist" aria-label="Home Agent workspaces">
         <button class="tab" data-tab="agy" role="tab" aria-selected="false">
-          <svg class="tab-agy-icon" viewBox="0 0 16 15" fill="none" aria-hidden="true">
+          <svg class="tab-agy-icon" viewBox="-2 -2 20 19" fill="none" aria-hidden="true">
             <defs>
               <clipPath id="agy-clip-tab">
                 <path d="M14.0777 13.984C14.945 14.6345 16.2458 14.2008 15.0533 13.0084C11.476 9.53949 12.2349 0 7.79033 0C3.34579 0 4.10461 9.53949 0.527295 13.0084C-0.773543 14.3092 0.635692 14.6345 1.50293 13.984C4.86344 11.7076 4.64663 7.69664 7.79033 7.69664C10.934 7.69664 10.7172 11.7076 14.0777 13.984Z"/>
               </clipPath>
             </defs>
             <g clip-path="url(#agy-clip-tab)">
-              <rect width="16" height="15" fill="#3186FF"/>
+              <rect x="-1" y="-1" width="18" height="17" fill="#3186FF"/>
               <circle cx="2.0" cy="8.2" r="7.4" fill="url(#agy-g-green)"/>
               <circle cx="5.8" cy="1.2" r="6.4" fill="url(#agy-g-yellow)"/>
               <circle cx="13.2" cy="4.4" r="7.2" fill="url(#agy-g-red)"/>
@@ -1509,14 +1507,14 @@
                   <div class="hero-halo"></div>
                   <div class="hero-ring"></div>
                   <div class="hero-mark-float">
-                    <svg class="hero-mark-svg" viewBox="0 0 16 15" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <svg class="hero-mark-svg" viewBox="-2 -2 20 19" fill="none" xmlns="http://www.w3.org/2000/svg">
                       <defs>
                         <clipPath id="agy-clip-hero">
                           <path d="M14.0777 13.984C14.945 14.6345 16.2458 14.2008 15.0533 13.0084C11.476 9.53949 12.2349 0 7.79033 0C3.34579 0 4.10461 9.53949 0.527295 13.0084C-0.773543 14.3092 0.635692 14.6345 1.50293 13.984C4.86344 11.7076 4.64663 7.69664 7.79033 7.69664C10.934 7.69664 10.7172 11.7076 14.0777 13.984Z"/>
                         </clipPath>
                       </defs>
                       <g clip-path="url(#agy-clip-hero)">
-                        <rect width="16" height="15" fill="#3186FF"/>
+                        <rect x="-1" y="-1" width="18" height="17" fill="#3186FF"/>
                         <g class="agy-orb-b"><circle cx="2.0" cy="8.2" r="7.4" fill="url(#agy-g-green)"/></g>
                         <g class="agy-orb-c"><circle cx="5.8" cy="1.2" r="6.4" fill="url(#agy-g-yellow)"/></g>
                         <g class="agy-orb-a"><circle cx="13.2" cy="4.4" r="7.2" fill="url(#agy-g-red)"/></g>
@@ -1533,14 +1531,14 @@
                 </p>
 
                 <button class="hero-signin-btn" id="btn-agy-setup" type="button">
-                  <svg class="btn-agy-svg" viewBox="0 0 16 15" fill="none" aria-hidden="true">
+                  <svg class="btn-agy-svg" viewBox="-2 -2 20 19" fill="none" aria-hidden="true">
                     <defs>
                       <clipPath id="agy-clip-btn">
                         <path d="M14.0777 13.984C14.945 14.6345 16.2458 14.2008 15.0533 13.0084C11.476 9.53949 12.2349 0 7.79033 0C3.34579 0 4.10461 9.53949 0.527295 13.0084C-0.773543 14.3092 0.635692 14.6345 1.50293 13.984C4.86344 11.7076 4.64663 7.69664 7.79033 7.69664C10.934 7.69664 10.7172 11.7076 14.0777 13.984Z"/>
                       </clipPath>
                     </defs>
                     <g clip-path="url(#agy-clip-btn)">
-                      <rect width="16" height="15" fill="#3186FF"/>
+                      <rect x="-1" y="-1" width="18" height="17" fill="#3186FF"/>
                       <g class="agy-orb-b"><circle cx="2.0" cy="8.2" r="7.4" fill="url(#agy-g-green)"/></g>
                       <g class="agy-orb-c"><circle cx="5.8" cy="1.2" r="6.4" fill="url(#agy-g-yellow)"/></g>
                       <g class="agy-orb-a"><circle cx="13.2" cy="4.4" r="7.2" fill="url(#agy-g-red)"/></g>
@@ -1551,15 +1549,14 @@
                   <span class="btn-arrow" aria-hidden="true">→</span>
                 </button>
 
+                <label class="hero-audit-opt" id="hero-audit-opt">
+                  <input type="checkbox" id="chk-auto-seed-welcome" checked />
+                  <span>Run one-time audit and health check upon sign-in</span>
+                </label>
+
                 <p class="hero-footnote" id="hero-footnote">
                   Runs <code>agy login --no-browser</code> in an embedded sticky session &amp; auto-hides once connected.
                 </p>
-
-                <div class="hero-disclosure" id="hero-audit-disclosure">
-                  First sign-in starts a one-time, read-only <strong>Welcome &amp; Home Assistant Audit</strong> thread
-                  from an aggregated snapshot (versions, counts, and component names — no entity IDs, secrets, or log lines).
-                  Disable anytime with <code>auto_seed_welcome: false</code> in Configuration.
-                </div>
               </div>
 
               <div class="reset-notice" id="agy-reset-notice">
@@ -1586,14 +1583,14 @@
               <div class="connected-header">
                 <div class="identity-block">
                   <div class="connected-emblem" id="connected-emblem" aria-hidden="true">
-                    <svg viewBox="0 0 16 15" fill="none" xmlns="http://www.w3.org/2000/svg">
+                    <svg viewBox="-2 -2 20 19" fill="none" xmlns="http://www.w3.org/2000/svg">
                       <defs>
                         <clipPath id="agy-clip-conn">
                           <path d="M14.0777 13.984C14.945 14.6345 16.2458 14.2008 15.0533 13.0084C11.476 9.53949 12.2349 0 7.79033 0C3.34579 0 4.10461 9.53949 0.527295 13.0084C-0.773543 14.3092 0.635692 14.6345 1.50293 13.984C4.86344 11.7076 4.64663 7.69664 7.79033 7.69664C10.934 7.69664 10.7172 11.7076 14.0777 13.984Z"/>
                         </clipPath>
                       </defs>
                       <g clip-path="url(#agy-clip-conn)">
-                        <rect width="16" height="15" fill="#3186FF"/>
+                        <rect x="-1" y="-1" width="18" height="17" fill="#3186FF"/>
                         <g class="agy-orb-b"><circle cx="2.0" cy="8.2" r="7.4" fill="url(#agy-g-green)"/></g>
                         <g class="agy-orb-c"><circle cx="5.8" cy="1.2" r="6.4" fill="url(#agy-g-yellow)"/></g>
                         <g class="agy-orb-a"><circle cx="13.2" cy="4.4" r="7.2" fill="url(#agy-g-red)"/></g>
@@ -1758,6 +1755,7 @@
         logoutConfirmUntil: 0,
         logoutConfirmTimer: null,
         resetting: false,
+        auditOptTouched: false,
       };
 
       const tabs = document.querySelectorAll(".tab");
@@ -1777,7 +1775,7 @@
       const setupDrawer = document.getElementById("agy-setup-drawer");
       const doneNotice = document.getElementById("agy-done-notice");
       const resetNotice = document.getElementById("agy-reset-notice");
-      const heroAuditDisclosure = document.getElementById("hero-audit-disclosure");
+      const chkAutoSeedWelcome = document.getElementById("chk-auto-seed-welcome");
       const errorBanner = document.getElementById("agy-error-banner");
       const errorText = document.getElementById("agy-error-text");
 
@@ -1926,7 +1924,10 @@
           const resp = await fetch("api/agy/setup", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ force_login: Boolean(forceLogin) }),
+            body: JSON.stringify({
+              force_login: Boolean(forceLogin),
+              auto_seed_welcome: Boolean(chkAutoSeedWelcome.checked),
+            }),
           });
           const data = await resp.json();
           if (data.status) {
@@ -1992,6 +1993,7 @@
             body: JSON.stringify({}),
           });
           const data = await resp.json();
+          state.auditOptTouched = false;
           if (data.status) {
             renderStatus(data.status);
           }
@@ -2028,6 +2030,7 @@
           resetModal.classList.remove("open");
           hideSetupDrawer(false);
           doneNotice.classList.remove("show");
+          state.auditOptTouched = false;
           if (data.status) {
             renderStatus(data.status);
           }
@@ -2245,7 +2248,9 @@
 
         signedOutView.classList.toggle("view-hidden", signedIn);
         signedInView.classList.toggle("view-hidden", !signedIn);
-        heroAuditDisclosure.classList.toggle("hidden", agy.auto_seed_welcome === false);
+        if (!state.auditOptTouched) {
+          chkAutoSeedWelcome.checked = agy.auto_seed_welcome !== false;
+        }
 
         if (signedIn) {
           resetNotice.classList.remove("show");
@@ -2365,6 +2370,7 @@
 
       tabs.forEach((btn) => btn.addEventListener("click", () => selectTab(btn.dataset.tab)));
       presetButtons.forEach((btn) => btn.addEventListener("click", () => setPermissionPreset(btn.dataset.preset)));
+      chkAutoSeedWelcome.addEventListener("change", () => { state.auditOptTouched = true; });
       btnSetup.addEventListener("click", () => launchOneClickSetup(false));
       btnResume.addEventListener("click", () => toggleRemoteControl(true));
       btnPause.addEventListener("click", () => toggleRemoteControl(false));

@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.7] - 2026-12-22
+
+### Changed
+- **Sign-in audit checkbox (Web-UI-only):** Replaced the verbose welcome-audit notice box and `auto_seed_welcome` HA Configuration option with a compact, default-on **"Run one-time audit and health check upon sign-in"** checkbox directly beneath **Sign in to Antigravity**, persisted via `/data/state/agy-welcome-pref.json` when signing in (and reset to default-on by **Reset all**).
+
+### Fixed
+- **Antigravity hero logo 1px stray line:** Padded the Antigravity SVG `viewBox` (`-2 -2 20 19`) and removed the CSS `drop-shadow` filter on the animated clipped SVG so Chromium's GPU compositor no longer bleeds a 1px horizontal seam at the top/bottom edge during floating animation.
+
 ## [0.1.6] - 2026-12-22
 
 ### Changed

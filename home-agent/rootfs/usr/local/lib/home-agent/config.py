@@ -27,7 +27,6 @@ class AppOptions:
     enable_agy_hub: bool = False
     agy_default_mode: str = "default"
     agy_default_model: str = ""
-    auto_seed_welcome: bool = True
     gemini_api_key: str = ""
     enable_ha_mcp: bool = True
     browser_cdp_host: str = ""
@@ -135,7 +134,6 @@ def load_options(path: pathlib.Path = DEFAULT_OPTIONS_PATH) -> AppOptions:
         enable_agy_hub=_as_bool(raw.get("enable_agy_hub"), False),
         agy_default_mode=agy_mode,
         agy_default_model=str(raw.get("agy_default_model") or "").strip(),
-        auto_seed_welcome=_as_bool(raw.get("auto_seed_welcome"), True),
         gemini_api_key=str(raw.get("gemini_api_key") or "").strip(),
         enable_ha_mcp=_as_bool(raw.get("enable_ha_mcp"), True),
         browser_cdp_host=str(raw.get("browser_cdp_host") or "").strip(),

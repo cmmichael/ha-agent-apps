@@ -541,6 +541,7 @@ class HomeAgentSupervisor:
         self._agy_hub_token = ""
         self._agy_rc_state_file = paths.state_dir / "agy-remote-control.json"
         self._agy_preset_state_file = paths.state_dir / "agy-permission-preset.json"
+        self._agy_welcome_pref_file = paths.state_dir / "agy-welcome-pref.json"
         self._agy_welcome_marker = paths.state_dir / "agy-welcome-seeded.json"
         self._agy_welcome_seeding = False
         self._agy_welcome_attempted = False
@@ -549,6 +550,7 @@ class HomeAgentSupervisor:
         self._agy_welcome_thread: threading.Thread | None = None
         self.agy_remote_enabled = self._load_agy_remote_enabled()
         self.agy_permission_preset = resolve_agy_permission_preset(paths)
+        self.agy_auto_seed_welcome = self._load_agy_auto_seed_welcome()
         self.browser_status: dict[str, Any] = {
             "state": "unknown",
             "slug": None,
@@ -571,6 +573,12 @@ class HomeAgentSupervisor:
         if isinstance(saved, dict) and isinstance(saved.get("enabled"), bool):
             return bool(saved["enabled"])
         return False
+
+    def _load_agy_auto_seed_welcome(self) -> bool:
+        saved = read_json_safe(self._agy_welcome_pref_file, default={})
+        if isinstance(saved, dict) and isinstance(saved.get("enabled"), bool):
+            return bool(saved["enabled"])
+        return True
 
     def _agy_rc_cmd(self) -> list[str]:
         if self.agy_permission_preset == "turbo":
@@ -666,7 +674,7 @@ class HomeAgentSupervisor:
 
     def _should_seed_welcome_locked(self) -> bool:
         """Return True when we should seed a one-time welcome audit before starting Remote Control."""
-        if not self.options.auto_seed_welcome or self._resetting:
+        if not self.agy_auto_seed_welcome or self._resetting:
             return False
         if self._agy_welcome_seeding or self._agy_welcome_attempted:
             return False
@@ -909,7 +917,12 @@ class HomeAgentSupervisor:
             "status": self.status_snapshot(),
         }
 
-    def trigger_agy_setup(self, *, force_login: bool = False) -> dict[str, Any]:
+    def trigger_agy_setup(
+        self,
+        *,
+        force_login: bool = False,
+        auto_seed_welcome: bool | None = None,
+    ) -> dict[str, Any]:
         """One-click Antigravity setup: opt in to Remote Control and launch sticky tmux login if needed."""
         auth = probe_agy_auth(self.base_env)
         now = time.monotonic()
@@ -918,8 +931,16 @@ class HomeAgentSupervisor:
         except OSError as exc:
             LOG.warning("Could not persist agy-remote-control state: %s", exc)
 
+        if auto_seed_welcome is not None:
+            try:
+                write_json_atomic(self._agy_welcome_pref_file, {"enabled": bool(auto_seed_welcome)}, mode=0o600)
+            except OSError as exc:
+                LOG.warning("Could not persist agy-welcome-pref state: %s", exc)
+
         with self.lock:
             self.agy_remote_enabled = True
+            if auto_seed_welcome is not None:
+                self.agy_auto_seed_welcome = bool(auto_seed_welcome)
             _, signed_in = self._apply_agy_auth_locked(auth, now)
             self._agy_fast_poll_until = now + 300.0
 
@@ -1161,7 +1182,7 @@ class HomeAgentSupervisor:
                         "account": self.agy_account,
                         "auth_method": self.agy_auth_method,
                         "permission_preset": self.agy_permission_preset,
-                        "auto_seed_welcome": self.options.auto_seed_welcome,
+                        "auto_seed_welcome": self.agy_auto_seed_welcome,
                         "remote_control_enabled": self.agy_remote_enabled,
                         "remote_control_state": rc_state,
                         "remote_url": "https://antigravity.google.com",
@@ -1253,6 +1274,7 @@ class HomeAgentSupervisor:
                 state_files = [
                     self._agy_rc_state_file,
                     self._agy_preset_state_file,
+                    self._agy_welcome_pref_file,
                     self.paths.state_dir / "first-run-completed.json",
                     self._agy_welcome_marker,
                     self.paths.state_dir / "browser-tabs.json",
@@ -1320,6 +1342,7 @@ class HomeAgentSupervisor:
                 with self.lock:
                     self.agy_permission_preset = default_preset
                     self.agy_remote_enabled = False
+                    self.agy_auto_seed_welcome = True
                     self.agy_rc_proc = None
                     self._agy_welcome_seeding = False
                     self._agy_welcome_attempted = False
@@ -1413,7 +1436,11 @@ class HomeAgentSupervisor:
 
                 if path == "/api/agy/setup":
                     force_login = bool(data.get("force_login", False))
-                    result = supervisor.trigger_agy_setup(force_login=force_login)
+                    auto_seed = bool(data["auto_seed_welcome"]) if "auto_seed_welcome" in data else None
+                    result = supervisor.trigger_agy_setup(
+                        force_login=force_login,
+                        auto_seed_welcome=auto_seed,
+                    )
                     self._send_json(200, result)
                     return
 

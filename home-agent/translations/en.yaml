@@ -23,9 +23,6 @@ configuration:
   agy_default_model:
     name: Antigravity default model
     description: Optional default model override for Antigravity CLI (leave blank to use your account default).
-  auto_seed_welcome:
-    name: Auto-start welcome audit conversation
-    description: Automatically seed a one-time, read-only welcome and Home Assistant diagnostic audit conversation in Antigravity on first sign-in when no saved conversations exist.
   gemini_api_key:
     name: Gemini API key
     description: Optional Google AI Studio Gemini API key exported to Pi and available to shell sessions (never written to /homeassistant).

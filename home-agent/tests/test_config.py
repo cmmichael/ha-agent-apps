@@ -21,7 +21,6 @@ class TestConfig(unittest.TestCase):
             self.assertTrue(opts.enable_pi_web)
             self.assertFalse(opts.enable_agy_hub)
             self.assertEqual(opts.agy_default_mode, "default")
-            self.assertTrue(opts.auto_seed_welcome)
             self.assertEqual(opts.terminal_font_size, 14)
 
     def test_invalid_json_falls_back_safely(self) -> None:
@@ -40,7 +39,6 @@ class TestConfig(unittest.TestCase):
                     "default_ui": "unknown",
                     "terminal_font_size": 99,
                     "agy_default_mode": "invalid",
-                    "auto_seed_welcome": False,
                     "gemini_api_key": "super-secret-value",
                     "pi_web_allowed_hosts": ["ha.example.com", ""],
                 },
@@ -49,7 +47,6 @@ class TestConfig(unittest.TestCase):
             self.assertEqual(opts.default_ui, "switcher")
             self.assertEqual(opts.terminal_font_size, 24)
             self.assertEqual(opts.agy_default_mode, "default")
-            self.assertFalse(opts.auto_seed_welcome)
             self.assertEqual(opts.pi_web_allowed_hosts, ("ha.example.com",))
             summary = opts.redacted_summary()
             self.assertEqual(summary["gemini_api_key"], "***set***")

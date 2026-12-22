@@ -469,29 +469,45 @@ class TestSupervisor(unittest.TestCase):
             )
             paths.state_dir.mkdir(parents=True, exist_ok=True)
 
-            # Opt-out skips seeding completely
+            # Defaults to True when no pref file exists; opt-out via Web UI trigger_agy_setup persists across restarts
             sup_off = HomeAgentSupervisor(
-                AppOptions(working_directory=str(base), auto_seed_welcome=False),
+                AppOptions(working_directory=str(base)),
                 paths,
                 base / "nginx.conf",
             )
-            self.assertFalse(sup_off._maybe_start_welcome_seed())
+            self.assertTrue(sup_off.status_snapshot()["harnesses"]["antigravity"]["auto_seed_welcome"])
+            with mock.patch("supervisor.probe_agy_auth", return_value={"signed_in": False, "account": "", "auth_method": ""}), mock.patch(
+                "supervisor.subprocess.run"
+            ):
+                sup_off.trigger_agy_setup(auto_seed_welcome=False)
             self.assertFalse(sup_off.status_snapshot()["harnesses"]["antigravity"]["auto_seed_welcome"])
+            self.assertFalse(sup_off._maybe_start_welcome_seed())
 
-            # Marker with 2 failed attempts skips seeding so RC isn't stalled across restarts (Opus #6)
+            # Reloading supervisor reads persisted opt-out from agy-welcome-pref.json
+            sup_reloaded = HomeAgentSupervisor(
+                AppOptions(working_directory=str(base)),
+                paths,
+                base / "nginx.conf",
+            )
+            self.assertFalse(sup_reloaded.status_snapshot()["harnesses"]["antigravity"]["auto_seed_welcome"])
+            self.assertFalse(sup_reloaded._maybe_start_welcome_seed())
+
+            # Clear pref file back to default-on; marker with 2 failed attempts skips seeding so RC isn't stalled across restarts (Opus #6)
+            (paths.state_dir / "agy-welcome-pref.json").unlink()
             marker = paths.state_dir / "agy-welcome-seeded.json"
             marker.write_text(json.dumps({"status": "failed", "attempts": 2}), encoding="utf-8")
             sup_capped = HomeAgentSupervisor(
-                AppOptions(working_directory=str(base), auto_seed_welcome=True),
+                AppOptions(working_directory=str(base)),
                 paths,
                 base / "nginx.conf",
             )
+            self.assertTrue(sup_capped.status_snapshot()["harnesses"]["antigravity"]["auto_seed_welcome"])
             self.assertFalse(sup_capped._maybe_start_welcome_seed())
 
             # Remove failed marker: enabled starts welcome seed sequentially before agy-remote-control
             marker.unlink()
             sup = HomeAgentSupervisor(
-                AppOptions(working_directory=str(base), auto_seed_welcome=True),
+                AppOptions(working_directory=str(base)),
                 paths,
                 base / "nginx.conf",
             )
@@ -525,6 +541,7 @@ class TestSupervisor(unittest.TestCase):
                 self.assertFalse(sup._agy_welcome_seeding)
 
     def test_reset_cancels_inflight_welcome_seed_and_prevents_stale_marker_or_rc(self) -> None:
+        import json
         import subprocess
         import threading
         from unittest import mock
@@ -539,12 +556,14 @@ class TestSupervisor(unittest.TestCase):
             )
             paths.state_dir.mkdir(parents=True, exist_ok=True)
             sup = HomeAgentSupervisor(
-                AppOptions(working_directory=str(base), auto_seed_welcome=True),
+                AppOptions(working_directory=str(base)),
                 paths,
                 base / "nginx.conf",
             )
             sup.agy_remote_enabled = True
             sup.agy_signed_in = True
+            # Persist a false preference file to confirm reset_onboarding restores default-on True
+            sup._agy_welcome_pref_file.write_text(json.dumps({"enabled": False}), encoding="utf-8")
 
             started = threading.Event()
             terminated = threading.Event()
@@ -596,6 +615,8 @@ class TestSupervisor(unittest.TestCase):
                 self.assertTrue(terminated.is_set())
                 self.assertFalse(sup._agy_welcome_seeding)
                 self.assertFalse(sup._agy_welcome_marker.exists())
+                self.assertFalse(sup._agy_welcome_pref_file.exists())
+                self.assertTrue(sup.agy_auto_seed_welcome)
                 self.assertFalse(rc_ticked.is_set())
 
 
