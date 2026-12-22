@@ -50,6 +50,10 @@ MAX_WELCOME_SEED_ATTEMPTS = 2
 
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+CONVERSATION_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b",
+    re.IGNORECASE,
+)
 SIGNED_IN_AS_PARENS_RE = re.compile(r"(?i)signed in as[:\s]+(.+?)\s*\(([^()]+)\)\s*\.?$")
 SIGNED_IN_AS_RE = re.compile(r"(?i)(?:signed in as|authenticated as)[:\s]+([^\s(][^\r\n]*?)\s*\.?$")
 SIGNED_IN_METHOD_RE = re.compile(r"(?i)signed in\s*\(([^()]+)\)\s*\.?$")
@@ -107,6 +111,54 @@ def parse_agy_login_status(text: str) -> tuple[str, str]:
         if m:
             return "", m.group(1).strip()
     return "", ""
+
+
+def parse_agy_conversation_ids(text: str) -> list[str]:
+    """Extract saved conversation IDs from `agy conversations list --limit 0` output."""
+    clean = _strip_ansi(text or "")
+    if "no saved conversations found" in clean.lower():
+        return []
+
+    seen: set[str] = set()
+    uuids: list[str] = []
+    lines = clean.splitlines()
+    for raw_line in lines:
+        stripped = raw_line.strip()
+        if not stripped:
+            continue
+        m = CONVERSATION_UUID_RE.match(stripped)
+        if m:
+            conv_id = m.group(0)
+            if conv_id not in seen:
+                seen.add(conv_id)
+                uuids.append(conv_id)
+    if uuids:
+        return uuids
+
+    # Fallback for table formats with non-UUID IDs (only when an ID/STATUS header is present)
+    header_idx = -1
+    for i, line in enumerate(lines):
+        if re.search(r"\bID\b", line) and re.search(r"\bSTATUS\b", line):
+            header_idx = i
+            break
+    if header_idx < 0:
+        return []
+
+    ids: list[str] = []
+    for raw_line in lines[header_idx + 1 :]:
+        stripped = raw_line.strip()
+        if not stripped or set(stripped) <= {"-", "─", "═", " "}:
+            continue
+        lower = stripped.lower()
+        if lower.startswith(("total", "showing ", "run ")):
+            continue
+        first_token = stripped.split(None, 1)[0]
+        if len(first_token) < 4 or first_token.startswith("-"):
+            continue
+        if first_token not in seen:
+            seen.add(first_token)
+            ids.append(first_token)
+    return ids
 
 
 def parse_agy_conversations(text: str) -> dict[str, int] | None:
@@ -1258,26 +1310,78 @@ class HomeAgentSupervisor:
                     if pi_sessiond is not None:
                         pi_sessiond.stop(grace_s=4.0)
 
-                # 4. Delete onboarding conversation (or all saved Antigravity conversations on full_purge)
-                clean_cmds: list[list[str]] = []
-                if full_purge:
-                    clean_cmds.append(["agy", "conversations", "clean", "-y"])
-                elif seeded_conv_id:
-                    clean_cmds.append(["agy", "conversations", "clean", "-y", seeded_conv_id])
-                for cmd in clean_cmds:
+                # 4. Stop any local shared `agy server` so conversations are not held active, then
+                #    delete the seeded conversation (or all saved Antigravity conversations on full_purge).
+                if full_purge or seeded_conv_id:
                     try:
-                        res = subprocess.run(
-                            cmd,
+                        stop_res = subprocess.run(
+                            ["agy", "server", "stop"],
+                            env=self.base_env,
+                            capture_output=True,
+                            text=True,
+                            timeout=10.0,
+                            check=False,
+                        )
+                        if stop_res.returncode != 0:
+                            detail = (stop_res.stderr or stop_res.stdout or "").strip()
+                            LOG.debug("agy server stop exited %d during reset: %s", stop_res.returncode, detail[:200])
+                    except Exception as exc:
+                        LOG.warning("Could not stop local agy server during reset: %s", exc)
+
+                conv_ids: list[str] = []
+                if full_purge:
+                    try:
+                        list_res = subprocess.run(
+                            ["agy", "conversations", "list", "--limit", "0"],
                             env=self.base_env,
                             capture_output=True,
                             text=True,
                             timeout=15.0,
                             check=False,
                         )
+                        if list_res.returncode == 0:
+                            conv_ids = parse_agy_conversation_ids(
+                                (list_res.stdout or "") + "\n" + (list_res.stderr or "")
+                            )
+                        else:
+                            detail = (list_res.stderr or list_res.stdout or "").strip()
+                            LOG.warning(
+                                "Could not list Antigravity conversations during reset (rc=%d): %s",
+                                list_res.returncode,
+                                detail[:300],
+                            )
+                    except Exception as exc:
+                        LOG.warning("Could not list Antigravity conversations during reset: %s", exc)
+                    if seeded_conv_id and seeded_conv_id not in conv_ids:
+                        conv_ids.append(seeded_conv_id)
+                elif seeded_conv_id:
+                    conv_ids = [seeded_conv_id]
+
+                cleaned_any = False
+                for i in range(0, len(conv_ids), 50):
+                    batch = conv_ids[i : i + 50]
+                    try:
+                        res = subprocess.run(
+                            ["agy", "conversations", "clean", "-y", *batch],
+                            env=self.base_env,
+                            capture_output=True,
+                            text=True,
+                            timeout=20.0,
+                            check=False,
+                        )
                         if res.returncode == 0:
-                            removed.append("agy:conversations")
+                            cleaned_any = True
+                        else:
+                            detail = (res.stderr or res.stdout or "").strip()
+                            LOG.warning(
+                                "agy conversations clean exited %d during reset: %s",
+                                res.returncode,
+                                detail[:300],
+                            )
                     except Exception as exc:
                         LOG.warning("Could not clean Antigravity conversations during reset: %s", exc)
+                if cleaned_any:
+                    removed.append("agy:conversations")
 
                 state_files = [
                     self._agy_rc_state_file,

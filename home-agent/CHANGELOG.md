@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.10] - 2026-12-22
+
+### Fixed
+- **Full Reset Antigravity conversation cleanup (`reset_onboarding`):** Stopped any active local shared server (`agy server stop`) before cleanup and enumerated all saved conversation IDs from `agy conversations list --limit 0` to pass explicitly to `agy conversations clean -y <id...>` (with warning logs on non-zero exit). Previously, bare `agy conversations clean -y` failed silently without a filter, leaving old conversations on disk so first-sign-in welcome audit seeding skipped with `existing_conversations`.
+
 ## [0.1.9] - 2026-12-22
 
 ### Changed

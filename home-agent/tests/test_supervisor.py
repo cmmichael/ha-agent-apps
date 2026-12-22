@@ -15,6 +15,7 @@ from provision import RuntimePaths  # noqa: E402
 from supervisor import (  # noqa: E402
     HomeAgentSupervisor,
     ManagedProcess,
+    parse_agy_conversation_ids,
     parse_agy_conversations,
     parse_agy_login_status,
     parse_agy_server_status,
@@ -60,6 +61,30 @@ class TestSupervisor(unittest.TestCase):
             parse_agy_server_status("Status: inactive\n"),
             {"server_status": "inactive"},
         )
+
+    def test_parse_agy_conversation_ids(self) -> None:
+        self.assertEqual(parse_agy_conversation_ids("No saved conversations found.\n"), [])
+        uuid_table = (
+            "ID                                    SIZE   MODIFIED  STATUS  TITLE\n"
+            "------------------------------------  -----  --------  ------  -----\n"
+            "\x1b[36maaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee\x1b[0m  18 KB  3m ago    idle    Initial audit\n"
+            "11111111-2222-3333-4444-555555555555  42 KB  1d ago    idle    Dashboard check\n"
+            "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee  18 KB  3m ago    idle    Duplicate row\n"
+            "Total: 2 conversations\n"
+        )
+        self.assertEqual(
+            parse_agy_conversation_ids(uuid_table),
+            [
+                "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                "11111111-2222-3333-4444-555555555555",
+            ],
+        )
+        non_uuid_table = (
+            "ID        SIZE   MODIFIED  STATUS  TITLE\n"
+            "conv-001  12 KB  2m ago    idle    First\n"
+            "conv-002  24 KB  5m ago    idle    Second\n"
+        )
+        self.assertEqual(parse_agy_conversation_ids(non_uuid_table), ["conv-001", "conv-002"])
 
     def test_managed_process_starts_and_stops_cleanly(self) -> None:
         proc = ManagedProcess("sleeper", [sys.executable, "-c", "import time; time.sleep(30)"])
@@ -349,14 +374,25 @@ class TestSupervisor(unittest.TestCase):
             self.assertTrue((paths.state_dir / "agy-permission-preset.json").exists())
 
             seen_cmds: list[list[str]] = []
+            list_output = (
+                "ID                                    SIZE   MODIFIED  STATUS  TITLE\n"
+                "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee  12 KB  2m ago    idle    Previous chat\n"
+                "22222222-3333-4444-5555-666666666666  48 KB  1d ago    idle    Older chat\n"
+            )
+            clean_rc = 0
 
             def fake_run(cmd: list[str], **_kwargs: object) -> subprocess.CompletedProcess[str]:
                 seen_cmds.append(list(cmd))
+                if cmd == ["agy", "conversations", "list", "--limit", "0"]:
+                    return subprocess.CompletedProcess(args=cmd, returncode=0, stdout=list_output, stderr="")
+                if cmd[:3] == ["agy", "conversations", "clean"]:
+                    stderr = "Error: clean failed" if clean_rc != 0 else ""
+                    return subprocess.CompletedProcess(args=cmd, returncode=clean_rc, stdout="", stderr=stderr)
                 return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
 
             signed_out_auth = {"signed_in": False, "account": "", "auth_method": ""}
 
-            # 1. Default reset (full_purge=False) clears onboarding markers & preset, but keeps Pi/gh/git state
+            # 1. Default reset (full_purge=False) stops local agy server, cleans only seeded conversation, and keeps Pi/gh/git state
             with mock.patch("supervisor.subprocess.run", side_effect=fake_run), mock.patch(
                 "supervisor.probe_agy_auth", return_value=signed_out_auth
             ):
@@ -366,16 +402,22 @@ class TestSupervisor(unittest.TestCase):
             self.assertFalse(res_safe["full_purge"])
             self.assertFalse(marker.exists())
             self.assertFalse(welcome_marker.exists())
+            self.assertIn(["agy", "server", "stop"], seen_cmds)
             self.assertIn(
                 ["agy", "conversations", "clean", "-y", "11111111-2222-3333-4444-555555555555"],
                 seen_cmds,
+            )
+            self.assertLess(
+                seen_cmds.index(["agy", "server", "stop"]),
+                seen_cmds.index(["agy", "conversations", "clean", "-y", "11111111-2222-3333-4444-555555555555"]),
             )
             self.assertNotIn(["agy", "conversations", "clean", "-y"], seen_cmds)
             self.assertTrue((paths.pi_state / "agent" / "auth.json").exists())
             self.assertTrue((paths.gh_state / "hosts.yml").exists())
             self.assertTrue(denylist.exists())
 
-            # 2. Explicit full_purge=True purges app state, but STILL preserves 1-line custom AGENTS.user.md & denylist
+            # 2. Explicit full_purge=True stops agy server, lists all conversation IDs, passes them explicitly to clean,
+            #    and STILL preserves 1-line custom AGENTS.user.md & denylist
             seen_cmds.clear()
             with mock.patch("supervisor.subprocess.run", side_effect=fake_run), mock.patch(
                 "supervisor.probe_agy_auth", return_value=signed_out_auth
@@ -384,7 +426,24 @@ class TestSupervisor(unittest.TestCase):
 
             self.assertTrue(res_full["ok"])
             self.assertTrue(res_full["full_purge"])
-            self.assertIn(["agy", "conversations", "clean", "-y"], seen_cmds)
+            self.assertIn(["agy", "server", "stop"], seen_cmds)
+            self.assertIn(["agy", "conversations", "list", "--limit", "0"], seen_cmds)
+            expected_clean = [
+                "agy",
+                "conversations",
+                "clean",
+                "-y",
+                "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+                "22222222-3333-4444-5555-666666666666",
+            ]
+            self.assertIn(expected_clean, seen_cmds)
+            self.assertLess(seen_cmds.index(["agy", "server", "stop"]), seen_cmds.index(expected_clean))
+            self.assertLess(
+                seen_cmds.index(["agy", "conversations", "list", "--limit", "0"]),
+                seen_cmds.index(expected_clean),
+            )
+            self.assertNotIn(["agy", "conversations", "clean", "-y"], seen_cmds)
+            self.assertIn("agy:conversations", res_full["removed"])
             self.assertFalse((paths.state_dir / "browser-tabs.json").exists())
             self.assertFalse((paths.pi_state / "agent" / "auth.json").exists())
             self.assertEqual(list((paths.pi_state / "agent" / "sessions").iterdir()), [])
@@ -395,6 +454,27 @@ class TestSupervisor(unittest.TestCase):
             self.assertIn("Never turn off nursery nightlight", user_notes.read_text(encoding="utf-8"))
             self.assertEqual(res_full["status"]["harnesses"]["antigravity"]["permission_preset"], "turbo")
             self.assertFalse(res_full["status"]["harnesses"]["antigravity"]["remote_control_enabled"])
+
+            # 3. Non-zero exit from `agy conversations clean` logs a warning (never silent) and does not report cleaned
+            seen_cmds.clear()
+            clean_rc = 1
+            with mock.patch("supervisor.subprocess.run", side_effect=fake_run), mock.patch(
+                "supervisor.probe_agy_auth", return_value=signed_out_auth
+            ), self.assertLogs("home-agent.supervisor", level="WARNING") as logs:
+                res_warn = sup.reset_onboarding(full_purge=True)
+            self.assertNotIn("agy:conversations", res_warn["removed"])
+            self.assertTrue(any("agy conversations clean exited 1" in line for line in logs.output))
+
+            # 4. Empty conversation list skips calling `agy conversations clean` altogether
+            seen_cmds.clear()
+            clean_rc = 0
+            list_output = "No saved conversations found.\n"
+            with mock.patch("supervisor.subprocess.run", side_effect=fake_run), mock.patch(
+                "supervisor.probe_agy_auth", return_value=signed_out_auth
+            ):
+                res_empty = sup.reset_onboarding(full_purge=True)
+            self.assertTrue(res_empty["ok"])
+            self.assertFalse(any(cmd[:3] == ["agy", "conversations", "clean"] for cmd in seen_cmds))
 
     def test_full_purge_stops_and_restarts_pi_web_around_data_dir_clear_and_pauses_ticks(self) -> None:
         import subprocess
