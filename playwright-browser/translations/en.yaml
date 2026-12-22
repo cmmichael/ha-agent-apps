@@ -1,0 +1,10 @@
+configuration:
+  enable_webgl:
+    name: Enable software WebGL (SwiftShader/ANGLE)
+    description: Launch Chromium with ANGLE SwiftShader software rendering so WebGL and 3D canvases render instead of appearing blank.
+  extra_chromium_args:
+    name: Extra Chromium flags
+    description: Optional additional command-line flags passed to headless Chromium.
+  debug_logging:
+    name: Debug logging
+    description: Emit verbose Chromium and CDP proxy diagnostic logs.

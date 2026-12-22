@@ -15,6 +15,7 @@ import threading
 import time
 from typing import Any, Callable
 
+from browser_discovery import probe_browser_status
 from config import AppOptions
 from provision import RuntimePaths
 
@@ -252,6 +253,15 @@ class HomeAgentSupervisor:
         self.agy_last_auth_check = 0.0
         self.agy_hub_ready = False
         self._agy_hub_token = ""
+        self.browser_status: dict[str, Any] = {
+            "state": "unknown",
+            "slug": None,
+            "endpoint": "",
+            "version": "",
+            "source": "override" if options.browser_cdp_host else "supervisor",
+            "playwright_mcp_enabled": options.enable_playwright_mcp,
+        }
+        self.browser_last_check = 0.0
 
         self.base_env = self._build_env()
         self.services: list[ManagedProcess] = []
@@ -421,6 +431,7 @@ class HomeAgentSupervisor:
                 },
                 "gemini_api_key_configured": bool(self.options.gemini_api_key),
                 "ha_mcp_enabled": self.options.enable_ha_mcp,
+                "browser": dict(self.browser_status),
             }
 
     def _start_status_api(self) -> None:
@@ -500,6 +511,18 @@ class HomeAgentSupervisor:
         if self.options.enable_agy_remote_control and self.agy_signed_in and self.agy_rc_proc is not None:
             self.agy_rc_proc.tick(now)
 
+    def _tick_browser(self, now: float) -> None:
+        if now - self.browser_last_check < 30.0:
+            return
+        self.browser_last_check = now
+
+        def _probe() -> None:
+            snapshot = probe_browser_status(self.options)
+            with self.lock:
+                self.browser_status = snapshot
+
+        threading.Thread(target=_probe, name="browser-status-probe", daemon=True).start()
+
     def handle_signal(self, signum: int, _frame: Any) -> None:
         LOG.info("Received signal %d; initiating graceful shutdown", signum)
         self.stop_event.set()
@@ -530,6 +553,7 @@ class HomeAgentSupervisor:
             for svc in self.services:
                 svc.tick(now)
             self._tick_agy(now)
+            self._tick_browser(now)
             self.stop_event.wait(2.0)
 
         self.shutdown()

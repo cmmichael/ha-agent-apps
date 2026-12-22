@@ -32,6 +32,21 @@ configuration:
   enable_ha_mcp:
     name: Enable Home Assistant MCP server
     description: Automatically configure hass-mcp for both Antigravity and Pi using runtime Supervisor authentication (tokens are never persisted to disk).
+  browser_cdp_host:
+    name: External browser CDP host override
+    description: Optional hostname or host:port for an external Chromium CDP endpoint (default port 9222). Leave blank to auto-discover any installed Playwright Browser App via Supervisor at call time.
+  browser_allowed_hosts:
+    name: Headless browser allowed hosts
+    description: Additional hostnames (e.g. docs.example.com) that ha-browser is permitted to navigate to beyond Home Agent's temporary server and Home Assistant.
+  browser_allow_external:
+    name: Allow external internet navigation in headless browser
+    description: Opt-in toggle allowing ha-browser to navigate to arbitrary external hosts. Disabled by default to keep headless rendering scoped to local and Home Assistant pages.
+  browser_max_tabs:
+    name: Headless browser concurrent tab limit
+    description: Maximum number of open tabs allowed in the shared headless browser (1-16, default 4) to protect memory on small hosts.
+  enable_playwright_mcp:
+    name: Enable optional Playwright MCP server
+    description: Register the pinned @playwright/mcp server for both Antigravity and Pi pointing at the discovered CDP endpoint (off by default; prefer the ha-browser CLI).
   terminal_font_size:
     name: Terminal font size
     description: Font size in pixels for the built-in web terminal (10-24).

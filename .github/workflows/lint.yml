@@ -21,6 +21,9 @@ jobs:
       - uses: frenck/action-addon-linter@v2
         with:
           path: ./home-agent
+      - uses: frenck/action-addon-linter@v2
+        with:
+          path: ./playwright-browser
       - name: Install PyYAML
         run: python3 -m pip install --quiet pyyaml
       - name: Validate options, schema, translations, shell syntax, and public hygiene
@@ -35,7 +38,7 @@ jobs:
           python3 scripts/check_public_hygiene.py --source "PR body" --text "$PR_BODY"
 
   dockerfile:
-    name: Dockerfile (home-agent)
+    name: Dockerfiles (home-agent & playwright-browser)
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
@@ -43,4 +46,9 @@ jobs:
         with:
           dockerfile: home-agent/Dockerfile
           ignore: DL3008,DL3016
+          failure-threshold: error
+      - uses: hadolint/hadolint-action@v3.5.0
+        with:
+          dockerfile: playwright-browser/Dockerfile
+          ignore: DL3008
           failure-threshold: error

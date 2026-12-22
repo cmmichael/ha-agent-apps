@@ -8,14 +8,14 @@ test:
 	$(PYTHON) -m unittest discover -s home-agent/tests -p "test_*.py" -v
 
 manifest-check:
-	$(PYTHON) scripts/check_app_manifests.py home-agent
+	$(PYTHON) scripts/check_app_manifests.py home-agent playwright-browser
 
 shell-check:
-	@for f in home-agent/rootfs/usr/local/bin/ha-mcp-launch home-agent/rootfs/usr/local/bin/home-agent-shell; do \
+	@for f in home-agent/rootfs/usr/local/bin/ha-mcp-launch home-agent/rootfs/usr/local/bin/ha-playwright-mcp-launch home-agent/rootfs/usr/local/bin/home-agent-shell; do \
 		bash -n "$$f"; \
 	done
 	@if command -v shellcheck >/dev/null 2>&1; then \
-		shellcheck home-agent/rootfs/usr/local/bin/ha-mcp-launch home-agent/rootfs/usr/local/bin/home-agent-shell; \
+		shellcheck home-agent/rootfs/usr/local/bin/ha-mcp-launch home-agent/rootfs/usr/local/bin/ha-playwright-mcp-launch home-agent/rootfs/usr/local/bin/home-agent-shell; \
 	fi
 
 hygiene-check:
@@ -31,5 +31,12 @@ docker-build:
 		-t $(IMAGE_TAG) \
 		./home-agent
 
-docker-smoke: docker-build
+docker-build-browser:
+	docker build \
+		--build-arg BUILD_VERSION=dev \
+		-t ha-agent-apps/playwright-browser:dev \
+		./playwright-browser
+
+docker-smoke: docker-build docker-build-browser
 	$(PYTHON) home-agent/tests/smoke_container.py $(IMAGE_TAG)
+	$(PYTHON) home-agent/tests/smoke_browser_acceptance.py --home-agent-image $(IMAGE_TAG) --browser-image ha-agent-apps/playwright-browser:dev

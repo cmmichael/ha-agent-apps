@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Runtime launcher for optional @playwright/mcp server (off by default).
+# Resolves (and starts on demand) the external Playwright Browser CDP endpoint at call time.
+ENDPOINT="$(/usr/local/bin/ha-browser discover --start --print-endpoint)"
+exec playwright-mcp --cdp-endpoint "${ENDPOINT}" "$@"

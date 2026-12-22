@@ -38,6 +38,11 @@ options:
   agy_default_model: ""
   gemini_api_key: ""
   enable_ha_mcp: true
+  browser_cdp_host: ""
+  browser_allowed_hosts: []
+  browser_allow_external: false
+  browser_max_tabs: 4
+  enable_playwright_mcp: false
   terminal_font_size: 14
   terminal_theme: dark
   terminal_persistence: true
@@ -56,6 +61,12 @@ schema:
   agy_default_model: str?
   gemini_api_key: password?
   enable_ha_mcp: bool
+  browser_cdp_host: str?
+  browser_allowed_hosts:
+    - str?
+  browser_allow_external: bool
+  browser_max_tabs: int(1,16)
+  enable_playwright_mcp: bool
   terminal_font_size: int(10,24)
   terminal_theme: list(dark|light)
   terminal_persistence: bool

@@ -27,14 +27,24 @@ Run **Google Antigravity (`agy`)** and **Pi Coding Agent (`pi` + `PI WEB`)** ins
 ## Included Tools
 
 - **`hass-mcp`** — Registered as `homeassistant` in both `agy` (`~/.gemini/config/mcp_config.json`) and `pi` (`~/.pi/agent/mcp.json`).
+- **`ha-browser`** — Scriptable headless Chromium CDP CLI (no MCP required) that discovers and starts the external **Playwright Browser** App on demand via Supervisor, serves local directories temporarily to the browser only, relays `/api`, `/auth`, and `/api/websocket` with server-side auth (never exposing `$SUPERVISOR_TOKEN` to page JS), enforces a default host allowlist, and provides viewport presets, deterministic time/animation freezing, layout checks, and PNG visual diffing.
 - **`ha-ws`** — Zero-dependency WebSocket CLI for Home Assistant Core APIs (entity/device/area registries, Lovelace dashboards, Energy prefs).
 - **`ha`** — Official Home Assistant Supervisor CLI.
 - **`gh`** — GitHub CLI (auth persisted in `/data/state/gh`).
 - **`ha-git-guard`** — Optional Git pre-commit secret & YAML/JSON syntax guard (`ha-git-guard install /homeassistant`; refuses to overwrite an existing `core.hooksPath` unless `--force` is passed).
 - **`ha-public-hygiene`** — PII, secret, and installation/origin-reference scanner wired automatically into both `agy` (`PreToolUse`) and `pi` (`tool_call`) hooks (optional extra denylist terms in `/data/state/public-hygiene-denylist.txt`).
+- **Optional `@playwright/mcp` (`enable_playwright_mcp: false` by default):** Pinned to `0.0.88` with zero bundled browsers; when enabled, registered for both `agy` and `pi` pointing at the call-time discovered CDP endpoint via `ha-playwright-mcp-launch`.
+
+## Headless Browser Security & Scope
+
+- **Reuse, don't bundle:** Home Agent does not bundle Chromium. Install the companion **Playwright Browser** App from this repository (or reuse an existing `playwright-browser` App unchanged; override with `browser_cdp_host` if needed).
+- **Never publish CDP port `9222` to the host:** CDP grants unauthenticated control of a browser with access to your LAN and Home Assistant. Neither Home Agent nor Playwright Browser publishes port `9222` to the host.
+- **Navigation allowlist by default:** `ha-browser` permits only Home Agent's temporary static/relay server, Home Assistant, and hosts listed in `browser_allowed_hosts`. External internet navigation requires opting in via `browser_allow_external: true` or `--allow-external`.
+- **WebGL rendering:** The companion **Playwright Browser** App enables software WebGL via `--headless=new --disable-gpu-sandbox --use-gl=angle --use-angle=swiftshader --enable-webgl --enable-unsafe-swiftshader --ignore-gpu-blocklist`. If you reuse another browser App without these flags, WebGL canvases may render blank.
+- **Out of scope:** Headless browser screenshots cannot see a physical screen (check device state separately to verify what a wall tablet or TV is displaying), and `ha-browser` is not a general web-research tool.
 
 ## Current Verification Status (v0.1.0)
 
-- **Verified in CI (`amd64` + enforced AppArmor):** Home Assistant App linter (`action-addon-linter`), `hadolint`, manifest/translation parity, public-hygiene repo & PR scan, 27 unit/integration tests, and a live Docker container smoke test running with `apparmor=home-agent` enforced (zero unexpected kernel denials), verifying `/usr/local/bin` write denial, `403` non-Ingress IP firewall, `/healthz`, PI WEB relative asset loading under `/pi/`, `agy` CLI subcommands & MCP registration, `pi mcp list`, `gh`, `ha`, and live `ha-public-hygiene` hook enforcement.
-- **Verified in CI (`aarch64`):** Full `linux/arm64` Docker Buildx build verifying all `aarch64` SHA-256/SHA-512 checksums, `node-pty` native compilation, `pi --version`, and `agy --version`.
+- **Verified in CI (`amd64` + enforced AppArmor + companion `playwright-browser`):** Home Assistant App linter (`action-addon-linter`) on both Apps, `hadolint` on both Dockerfiles, manifest/translation parity, public-hygiene repo & PR scan, full Python unit/integration test suite, live Home Agent container smoke test with `apparmor=home-agent` enforced (zero unexpected kernel denials), and 7 live two-container browser acceptance tests (slug discovery & missing-browser error, multi-viewport local static serving with non-blank PNGs, uncaught JS error reporting & non-zero exit, SwiftShader WebGL triangle rendering with color verification, authenticated HA relay proving `$SUPERVISOR_TOKEN` is unreadable by page JS, default host allowlist rejection, and post-command tab cleanup + non-published CDP port).
+- **Verified in CI (`aarch64`):** Full `linux/arm64` Docker Buildx builds for both `home-agent` and `playwright-browser` verifying all `aarch64` SHA-256/SHA-512 checksums and digests.
 - **Not yet verified in CI:** Live authenticated `agy login --no-browser` → `agy --remote-control server run` end-to-end handoff and live Home Assistant OS Supervisor Ingress iframe session (requires a real HA OS instance and Google account). Note that `agy` is pinned read-only in `/usr/local/bin` under AppArmor; update the App to upgrade `agy`.

@@ -22,6 +22,7 @@ ARG HA_CLI_SHA256_AARCH64=3ab09aeb4d11b359759ce298133de509eeba7e8a02193256652c3e
 ARG HASS_MCP_VERSION=0.6.0
 ARG PI_CODING_AGENT_VERSION=1.11.0
 ARG PI_WEB_VERSION=1.202612.5
+ARG PLAYWRIGHT_MCP_VERSION=0.0.88
 
 ARG AGY_BUILD=1.6.1-5833254750781440
 ARG AGY_SHA512_AMD64=30b9f46b8d3574f6b264ea4599d98ef026e32b46e0bcb1605221d8e2796968adf7ab5e5fafefde73719bca5fc3cc481fdc2716061d0463c76961533e3ebcf2c0
@@ -38,7 +39,7 @@ ENV DEBIAN_FRONTEND=noninteractive \
     LC_ALL=C.UTF-8 \
     TERM=xterm-256color
 
-# Base OS toolchain, nginx reverse proxy, tmux, gh CLI, Python 3.13, ripgrep, git, and native build tools for node-pty
+# Base OS toolchain, nginx reverse proxy, tmux, gh CLI, Python 3.13 + Pillow (PNG diff), ripgrep, git, and native build tools for node-pty
 RUN apt-get update && apt-get install -y --no-install-recommends \
         bash \
         build-essential \
@@ -55,6 +56,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         procps \
         python3 \
         python3-dev \
+        python3-pil \
         python3-pip \
         python3-venv \
         python3-yaml \
@@ -114,9 +116,10 @@ RUN python3 -m venv /opt/ha-mcp-venv \
         "hass-mcp==${HASS_MCP_VERSION}" \
         "pyyaml>=6,<7"
 
-# Install pinned Pi Coding Agent (no lifecycle scripts) and pinned PI WEB (node-pty native build)
+# Install pinned Pi Coding Agent & optional Playwright MCP (no lifecycle scripts, zero bundled browsers) + pinned PI WEB
 RUN npm install -g --no-fund --no-audit --ignore-scripts \
         "@earendil-works/pi-coding-agent@${PI_CODING_AGENT_VERSION}" \
+        "@playwright/mcp@${PLAYWRIGHT_MCP_VERSION}" \
     && npm install -g --no-fund --no-audit \
         "@jmfederico/pi-web@${PI_WEB_VERSION}" \
     && npm cache clean --force \
@@ -145,7 +148,9 @@ RUN chmod 0755 \
         /usr/local/bin/home-agent-init \
         /usr/local/bin/home-agent-shell \
         /usr/local/bin/ha-mcp-launch \
+        /usr/local/bin/ha-playwright-mcp-launch \
         /usr/local/bin/ha-ws \
+        /usr/local/bin/ha-browser \
         /usr/local/bin/ha-git-guard \
         /usr/local/bin/ha-public-hygiene \
         /usr/local/share/home-agent/git-hooks/pre-commit \

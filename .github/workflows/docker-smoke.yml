@@ -15,19 +15,27 @@ concurrency:
 
 jobs:
   smoke-amd64:
-    name: Build & smoke-test home-agent (amd64 + AppArmor)
+    name: Build & smoke-test home-agent + playwright-browser (amd64 + AppArmor)
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
       - name: Load Home Agent AppArmor profile
         run: |
           sudo apparmor_parser -r -W home-agent/apparmor.txt
           sudo aa-status | grep -F "home-agent"
-      - name: Build amd64 image
-        run: make docker-build
-      - name: Run live container smoke test under enforced AppArmor
+      - name: Build amd64 images (home-agent & playwright-browser)
+        run: |
+          make docker-build
+          make docker-build-browser
+      - name: Run live Home Agent container smoke test under enforced AppArmor
         run: python3 home-agent/tests/smoke_container.py --apparmor home-agent ha-agent-apps/home-agent:dev
+      - name: Run 7 live headless browser acceptance tests under enforced AppArmor
+        run: |
+          python3 home-agent/tests/smoke_browser_acceptance.py \
+            --apparmor home-agent \
+            --home-agent-image ha-agent-apps/home-agent:dev \
+            --browser-image ha-agent-apps/playwright-browser:dev
       - name: Check kernel log for unexpected AppArmor denials
         run: |
           # Ignore our intentional .apparmor-write-test probe in smoke_container.py
@@ -40,14 +48,14 @@ jobs:
           echo "[OK] Zero unexpected AppArmor denials"
 
   build-aarch64:
-    name: Build home-agent (aarch64)
+    name: Build home-agent & playwright-browser (aarch64)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-qemu-action@v4
       - uses: docker/setup-buildx-action@v4
-      - name: Build aarch64 image (verifies arm64 checksums, node-pty, pi, and agy)
+      - name: Build aarch64 home-agent image (verifies arm64 checksums, node-pty, pi, agy, playwright-mcp)
         run: |
           docker buildx build \
             --platform linux/arm64 \
@@ -55,3 +63,10 @@ jobs:
             --build-arg BUILD_ARCH=aarch64 \
             --build-arg BUILD_VERSION=ci-arm64 \
             ./home-agent
+      - name: Build aarch64 playwright-browser image (verifies pinned arm64 Playwright digest)
+        run: |
+          docker buildx build \
+            --platform linux/arm64 \
+            --build-arg BUILD_FROM=mcr.microsoft.com/playwright:v1.66.1-noble@sha256:741f0fb6d90c109928b4b38fa577acc2e2205993c6c4ed2a297ce0d14b2d1fc7 \
+            --build-arg BUILD_VERSION=ci-arm64 \
+            ./playwright-browser

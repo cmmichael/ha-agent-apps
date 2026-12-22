@@ -24,6 +24,7 @@ class RuntimePaths:
     run_dir: pathlib.Path = pathlib.Path("/run/home-agent")
     share_dir: pathlib.Path = pathlib.Path("/usr/local/share/home-agent")
     mcp_launcher: pathlib.Path = pathlib.Path("/usr/local/bin/ha-mcp-launch")
+    playwright_mcp_launcher: pathlib.Path = pathlib.Path("/usr/local/bin/ha-playwright-mcp-launch")
     hygiene_bin: pathlib.Path = pathlib.Path("/usr/local/bin/ha-public-hygiene")
 
     @property
@@ -168,6 +169,10 @@ def configure_antigravity(options: AppOptions, paths: RuntimePaths) -> None:
         "command": str(paths.mcp_launcher),
         "disabled": not options.enable_ha_mcp,
     }
+    servers["playwright"] = {
+        "command": str(paths.playwright_mcp_launcher),
+        "disabled": not options.enable_playwright_mcp,
+    }
     mcp["mcpServers"] = servers
     write_json_atomic(mcp_path, mcp, mode=0o600)
 
@@ -207,6 +212,12 @@ def configure_pi_and_web(options: AppOptions, paths: RuntimePaths) -> None:
         "args": [],
         "description": "Home Assistant entities, states, services, automations, and diagnostics",
         "enabled": options.enable_ha_mcp,
+    }
+    servers["playwright"] = {
+        "command": str(paths.playwright_mcp_launcher),
+        "args": [],
+        "description": "Optional external Chromium CDP browser (off by default; prefer ha-browser CLI)",
+        "enabled": options.enable_playwright_mcp,
     }
     pi_mcp["mcpServers"] = servers
     write_json_atomic(pi_mcp_path, pi_mcp, mode=0o600)
@@ -263,6 +274,10 @@ def write_runtime_env(options: AppOptions, paths: RuntimePaths) -> None:
         f"export PI_WEB_DATA_DIR={shlex.quote(str(paths.pi_web_data))}",
         f"export PI_WEB_CONFIG={shlex.quote(str(paths.pi_web_config_dir / 'config.json'))}",
         f"export npm_config_prefix={shlex.quote(str(paths.npm_global_dir))}",
+        f"export HOME_AGENT_BROWSER_CDP_HOST={shlex.quote(options.browser_cdp_host)}",
+        f"export HOME_AGENT_BROWSER_ALLOWED_HOSTS={shlex.quote(','.join(options.browser_allowed_hosts))}",
+        f"export HOME_AGENT_BROWSER_ALLOW_EXTERNAL={shlex.quote('1' if options.browser_allow_external else '0')}",
+        f"export HOME_AGENT_BROWSER_MAX_TABS={shlex.quote(str(options.browser_max_tabs))}",
     ]
     shell_env.write_text("\n".join(lines) + "\n", encoding="utf-8")
     os.chmod(shell_env, 0o644)

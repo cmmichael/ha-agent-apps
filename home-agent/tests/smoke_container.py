@@ -127,6 +127,7 @@ def main(argv: list[str]) -> int:
         assert status["harnesses"]["antigravity"]["remote_control_enabled"] is False, status
         assert status["harnesses"]["antigravity"]["remote_control_state"] == "disabled", status
         assert "hub_path" not in status["harnesses"]["antigravity"], status
+        assert "browser" in status and "state" in status["browser"], status
 
         # 5. Verify agy CLI subcommands & MCP registration are real inside the container
         agy_help = exec_in_container(name, ["agy", "--help"])
@@ -146,9 +147,10 @@ def main(argv: list[str]) -> int:
         pi_mcp = exec_in_container(name, ["pi", "mcp", "list"])
         assert "homeassistant" in (pi_mcp.stdout + pi_mcp.stderr), f"pi mcp list missing homeassistant: {pi_mcp.stdout}"
 
-        # 7. Verify gh and ha CLIs exist and run
+        # 7. Verify gh, ha, and ha-browser CLIs exist and run
         exec_in_container(name, ["gh", "--version"])
         exec_in_container(name, ["ha", "--help"])
+        exec_in_container(name, ["ha-browser", "--help"])
 
         # 8. Verify public-hygiene hooks are provisioned and block leaky PRs under AppArmor
         exec_in_container(name, ["ha-public-hygiene", "--help"])

@@ -69,6 +69,8 @@ class TestProvision(unittest.TestCase):
             agy_mcp = read_json_safe(paths.gemini_state / "config/mcp_config.json")
             self.assertEqual(agy_mcp["mcpServers"]["homeassistant"]["command"], "/usr/local/bin/ha-mcp-launch")
             self.assertFalse(agy_mcp["mcpServers"]["homeassistant"]["disabled"])
+            self.assertEqual(agy_mcp["mcpServers"]["playwright"]["command"], "/usr/local/bin/ha-playwright-mcp-launch")
+            self.assertTrue(agy_mcp["mcpServers"]["playwright"]["disabled"])
             agy_hooks = read_json_safe(user_hooks_path)
             self.assertIn("my-custom-hook", agy_hooks)
             self.assertIn("public-hygiene-gate", agy_hooks)
@@ -80,6 +82,8 @@ class TestProvision(unittest.TestCase):
             configure_pi_and_web(opts, paths)
             pi_mcp = read_json_safe(paths.pi_state / "agent/mcp.json")
             self.assertTrue(pi_mcp["mcpServers"]["homeassistant"]["enabled"])
+            self.assertFalse(pi_mcp["mcpServers"]["playwright"]["enabled"])
+            self.assertEqual(pi_mcp["mcpServers"]["playwright"]["command"], "/usr/local/bin/ha-playwright-mcp-launch")
             pi_ext = paths.pi_state / "agent/extensions/public-hygiene.ts"
             self.assertTrue(pi_ext.is_file())
             self.assertIn("ha-public-hygiene", pi_ext.read_text(encoding="utf-8"))

@@ -23,6 +23,6 @@ jobs:
         with:
           python-version: "3.13"
       - name: Install test dependencies
-        run: python3 -m pip install --quiet pyyaml
+        run: python3 -m pip install --quiet pyyaml pillow
       - name: Run test suite
         run: make test

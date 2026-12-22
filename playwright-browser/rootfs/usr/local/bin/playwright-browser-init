@@ -1,0 +1,333 @@
+#!/usr/bin/env python3
+"""Supervisor entrypoint for the Playwright Browser Home Assistant App.
+
+Runs headless Chromium (bundled in the pinned Microsoft Playwright image) on
+127.0.0.1:9223 with ANGLE/SwiftShader software WebGL enabled, and exposes an
+internal-only CDP reverse bridge on 0.0.0.0:9222 that:
+  1. Rewrites the HTTP/WebSocket `Host` header to `127.0.0.1:9223` so Chromium
+     accepts connections from sibling Home Assistant Apps addressed by Docker
+     DNS hostname (e.g. `local-playwright-browser:9222`).
+  2. Rewrites `ws://127.0.0.1:9223/...` URLs inside `/json*` discovery payloads
+     back to the caller's `Host` header.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import glob
+import json
+import logging
+import os
+import pathlib
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import urllib.request
+from typing import Any
+
+OPTIONS_PATH = pathlib.Path("/data/options.json")
+CHROME_INTERNAL_HOST = "127.0.0.1"
+CHROME_INTERNAL_PORT = 9223
+EXTERNAL_LISTEN_PORT = 9222
+
+LOG = logging.getLogger("playwright-browser")
+
+
+def load_options() -> dict[str, Any]:
+    try:
+        data = json.loads(OPTIONS_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            return data
+    except (OSError, json.JSONDecodeError):
+        pass
+    return {}
+
+
+def find_chromium_binary() -> str:
+    """Locate the Playwright-bundled Chromium executable on amd64 or aarch64."""
+    patterns = (
+        "/ms-playwright/chromium-*/chrome-linux64/chrome",
+        "/ms-playwright/chromium-*/chrome-linux/chrome",
+        "/ms-playwright/chromium_headless_shell-*/chrome-linux64/headless_shell",
+        "/ms-playwright/chromium_headless_shell-*/chrome-linux/headless_shell",
+    )
+    for pat in patterns:
+        matches = sorted(glob.glob(pat), reverse=True)
+        for cand in matches:
+            if os.access(cand, os.X_OK):
+                return cand
+    for fallback in ("chromium", "chromium-browser", "google-chrome"):
+        found = shutil.which(fallback)
+        if found:
+            return found
+    raise FileNotFoundError("Could not locate Playwright Chromium binary under /ms-playwright")
+
+
+def build_chromium_args(binary: str, user_data_dir: str, options: dict[str, Any]) -> list[str]:
+    enable_webgl = bool(options.get("enable_webgl", True))
+    args = [
+        binary,
+        "--headless=new",
+        "--no-sandbox",
+        "--disable-setuid-sandbox",
+        "--disable-dev-shm-usage",
+        "--disable-background-networking",
+        "--disable-default-apps",
+        "--disable-extensions",
+        "--disable-sync",
+        "--disable-translate",
+        "--metrics-recording-only",
+        "--mute-audio",
+        "--no-first-run",
+        "--no-default-browser-check",
+        f"--user-data-dir={user_data_dir}",
+        f"--remote-debugging-address={CHROME_INTERNAL_HOST}",
+        f"--remote-debugging-port={CHROME_INTERNAL_PORT}",
+        "--remote-allow-origins=*",
+    ]
+    if enable_webgl:
+        # Software WebGL via ANGLE + SwiftShader (Chromium 130+ requires --enable-unsafe-swiftshader)
+        args.extend([
+            "--disable-gpu-sandbox",
+            "--use-gl=angle",
+            "--use-angle=swiftshader",
+            "--enable-webgl",
+            "--enable-unsafe-swiftshader",
+            "--ignore-gpu-blocklist",
+        ])
+    else:
+        args.append("--disable-gpu")
+
+    extra = options.get("extra_chromium_args")
+    if isinstance(extra, list):
+        for item in extra:
+            flag = str(item).strip()
+            if flag:
+                args.append(flag)
+
+    args.append("about:blank")
+    return args
+
+
+async def _pipe(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+    try:
+        while True:
+            chunk = await reader.read(65536)
+            if not chunk:
+                break
+            writer.write(chunk)
+            await writer.drain()
+    except (ConnectionError, asyncio.CancelledError, OSError):
+        pass
+    finally:
+        try:
+            writer.close()
+        except Exception:
+            pass
+
+
+async def _handle_cdp_client(client_reader: asyncio.StreamReader, client_writer: asyncio.StreamWriter) -> None:
+    upstream_writer: asyncio.StreamWriter | None = None
+    try:
+        raw_head = await asyncio.wait_for(client_reader.readuntil(b"\r\n\r\n"), timeout=15.0)
+    except Exception:
+        client_writer.close()
+        return
+
+    try:
+        head_text = raw_head.decode("latin1")
+        lines = head_text.split("\r\n")
+        request_line = lines[0]
+        parts = request_line.split(" ", 2)
+        if len(parts) < 3:
+            client_writer.close()
+            return
+        method, path, version = parts
+
+        client_host = f"127.0.0.1:{EXTERNAL_LISTEN_PORT}"
+        is_websocket = False
+        content_length = 0
+        out_headers: list[str] = []
+
+        for line in lines[1:]:
+            if not line:
+                continue
+            name, _, value = line.partition(":")
+            lname = name.strip().lower()
+            val = value.strip()
+            if lname == "host":
+                client_host = val
+                continue
+            if lname == "upgrade" and val.lower() == "websocket":
+                is_websocket = True
+            if lname == "content-length" and val.isdigit():
+                content_length = int(val)
+            out_headers.append(f"{name}: {val}")
+
+        out_headers.insert(0, f"Host: {CHROME_INTERNAL_HOST}:{CHROME_INTERNAL_PORT}")
+        if not is_websocket:
+            # Force Connection: close on plain HTTP so we can cleanly rewrite /json* bodies
+            out_headers = [h for h in out_headers if not h.lower().startswith("connection:")]
+            out_headers.append("Connection: close")
+
+        body = b""
+        if content_length > 0:
+            body = await asyncio.wait_for(client_reader.readexactly(content_length), timeout=15.0)
+
+        upstream_reader, upstream_writer = await asyncio.wait_for(
+            asyncio.open_connection(CHROME_INTERNAL_HOST, CHROME_INTERNAL_PORT),
+            timeout=10.0,
+        )
+
+        rebuilt = (f"{method} {path} {version}\r\n" + "\r\n".join(out_headers) + "\r\n\r\n").encode("latin1") + body
+        upstream_writer.write(rebuilt)
+        await upstream_writer.drain()
+
+        if is_websocket:
+            # Bidirectional transparent WebSocket byte stream
+            await asyncio.gather(
+                _pipe(client_reader, upstream_writer),
+                _pipe(upstream_reader, client_writer),
+            )
+            return
+
+        # Plain HTTP CDP endpoint (e.g. /json/version, /json/list, /json/new, /json/close)
+        resp_head = await asyncio.wait_for(upstream_reader.readuntil(b"\r\n\r\n"), timeout=15.0)
+        resp_lines = resp_head.decode("latin1").split("\r\n")
+        status_line = resp_lines[0]
+
+        resp_content_length: int | None = None
+        is_chunked = False
+        for h in resp_lines[1:]:
+            if not h:
+                continue
+            hname, _, hval = h.partition(":")
+            lhname = hname.strip().lower()
+            if lhname == "content-length" and hval.strip().isdigit():
+                resp_content_length = int(hval.strip())
+            elif lhname == "transfer-encoding" and "chunked" in hval.lower():
+                is_chunked = True
+
+        if resp_content_length is not None:
+            resp_body = await asyncio.wait_for(upstream_reader.readexactly(resp_content_length), timeout=15.0)
+        elif is_chunked:
+            chunks = bytearray()
+            while True:
+                size_line = await asyncio.wait_for(upstream_reader.readuntil(b"\r\n"), timeout=15.0)
+                size = int(size_line.split(b";", 1)[0].strip(), 16)
+                if size == 0:
+                    await asyncio.wait_for(upstream_reader.readuntil(b"\r\n"), timeout=15.0)
+                    break
+                chunks.extend(await asyncio.wait_for(upstream_reader.readexactly(size), timeout=15.0))
+                await asyncio.wait_for(upstream_reader.readexactly(2), timeout=15.0)
+            resp_body = bytes(chunks)
+        else:
+            resp_body = await asyncio.wait_for(upstream_reader.read(), timeout=15.0)
+
+        if path.startswith("/json"):
+            old_prefix = f"ws://{CHROME_INTERNAL_HOST}:{CHROME_INTERNAL_PORT}".encode("ascii")
+            new_prefix = f"ws://{client_host}".encode("latin1")
+            resp_body = resp_body.replace(old_prefix, new_prefix)
+
+        new_resp_headers = []
+        for h in resp_lines[1:]:
+            if not h:
+                continue
+            if h.lower().startswith(("content-length:", "transfer-encoding:", "connection:")):
+                continue
+            new_resp_headers.append(h)
+        new_resp_headers.append(f"Content-Length: {len(resp_body)}")
+        new_resp_headers.append("Connection: close")
+        resp_head = (status_line + "\r\n" + "\r\n".join(new_resp_headers) + "\r\n\r\n").encode("latin1")
+
+        client_writer.write(resp_head + resp_body)
+        await client_writer.drain()
+    except Exception as exc:
+        LOG.debug("CDP bridge request error: %s", exc)
+    finally:
+        for writer in (upstream_writer, client_writer):
+            if writer is not None:
+                try:
+                    writer.close()
+                except Exception:
+                    pass
+
+
+async def wait_for_chromium(proc: subprocess.Popen[bytes], timeout_s: float = 30.0) -> None:
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout_s
+    url = f"http://{CHROME_INTERNAL_HOST}:{CHROME_INTERNAL_PORT}/json/version"
+    while loop.time() < deadline:
+        if proc.poll() is not None:
+            raise RuntimeError(f"Chromium exited prematurely with code {proc.returncode}")
+        try:
+            with urllib.request.urlopen(url, timeout=2.0) as resp:
+                if resp.status == 200:
+                    info = json.loads(resp.read().decode("utf-8"))
+                    LOG.info("Chromium CDP ready: %s", info.get("Browser", "unknown"))
+                    return
+        except Exception:
+            pass
+        await asyncio.sleep(0.3)
+    raise TimeoutError("Timed out waiting for Chromium CDP endpoint on 127.0.0.1:9223")
+
+
+async def run_service() -> int:
+    options = load_options()
+    logging.basicConfig(
+        level=logging.DEBUG if options.get("debug_logging") else logging.INFO,
+        format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    )
+
+    binary = find_chromium_binary()
+    user_data_dir = tempfile.mkdtemp(prefix="playwright-chrome-")
+    cmd = build_chromium_args(binary, user_data_dir, options)
+    LOG.info("Starting headless Chromium (%s, webgl=%s)", binary, bool(options.get("enable_webgl", True)))
+    LOG.debug("Chromium command: %s", " ".join(cmd))
+
+    proc = subprocess.Popen(cmd, start_new_session=True)
+    stop_event = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, stop_event.set)
+
+    server: asyncio.Server | None = None
+    try:
+        await wait_for_chromium(proc)
+        server = await asyncio.start_server(_handle_cdp_client, "0.0.0.0", EXTERNAL_LISTEN_PORT)
+        LOG.info("CDP bridge listening on internal App network port %d (not published to host)", EXTERNAL_LISTEN_PORT)
+
+        while not stop_event.is_set():
+            if proc.poll() is not None:
+                LOG.error("Chromium process exited unexpectedly with code %d", proc.returncode)
+                return proc.returncode or 1
+            try:
+                await asyncio.wait_for(stop_event.wait(), timeout=2.0)
+            except asyncio.TimeoutError:
+                pass
+        return 0
+    finally:
+        LOG.info("Shutting down Playwright Browser")
+        if server is not None:
+            server.close()
+            await server.wait_closed()
+        if proc.poll() is None:
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+                proc.wait(timeout=8)
+            except Exception:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except Exception:
+                    pass
+        shutil.rmtree(user_data_dir, ignore_errors=True)
+
+
+def main() -> int:
+    return asyncio.run(run_service())
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

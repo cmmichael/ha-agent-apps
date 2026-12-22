@@ -1,0 +1,602 @@
+#!/usr/bin/env python3
+"""Scriptable headless Chromium CDP CLI for Home Agent (no MCP required).
+
+Subcommands:
+  ha-browser open|shot|capture [URL]   Load a page, wait, eval JS, capture PNG, audit layout/diff, close tab
+  ha-browser discover [--start]        Discover (and optionally start) the external Playwright Browser App
+  ha-browser status [--json]           Show browser discovery state, version, and open tab count
+  ha-browser diff ACTUAL BASELINE      Compare two PNG screenshots and optionally write a diff image
+  ha-browser cleanup                   Close any stale browser tabs left behind by crashed runs
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import pathlib
+import sys
+import time
+import urllib.parse
+from typing import Any
+
+# Support both installed container path (/usr/local/lib/home-agent) and repo-local dev/test execution
+_INSTALLED_LIB = pathlib.Path("/usr/local/lib/home-agent")
+_LOCAL_LIB = pathlib.Path(__file__).resolve().parents[1] / "lib/home-agent"
+for _cand in (_LOCAL_LIB, _INSTALLED_LIB):
+    if _cand.is_dir() and str(_cand) not in sys.path:
+        sys.path.insert(0, str(_cand))
+
+from browser_cdp import (  # noqa: E402
+    CDPError,
+    CDPWebSocketClient,
+    NavigationBlockedError,
+    UrlPolicy,
+    cleanup_stale_tabs,
+    close_target_http,
+    list_targets,
+    open_managed_tab,
+    rewrite_ws_url,
+    unregister_tab,
+)
+from browser_discovery import (  # noqa: E402
+    DEFAULT_START_WAIT_SECONDS,
+    BrowserDiscoveryError,
+    resolve_browser_endpoint,
+    resolve_host_ips,
+)
+from browser_relay import BrowserRelayServer, resolve_callback_host  # noqa: E402
+from browser_visual import (  # noqa: E402
+    FREEZE_ANIMATIONS_SCRIPT,
+    build_freeze_time_script,
+    build_ha_relay_auth_script,
+    build_layout_check_js,
+    compare_pngs,
+    parse_freeze_timestamp_ms,
+)
+from config import load_options  # noqa: E402
+
+VIEWPORT_PRESETS: dict[str, dict[str, Any]] = {
+    "phone": {"width": 390, "height": 844, "scale": 2.0, "mobile": True, "touch": True},
+    "tablet": {"width": 820, "height": 1180, "scale": 2.0, "mobile": True, "touch": True},
+    "desktop": {"width": 1280, "height": 800, "scale": 1.0, "mobile": False, "touch": False},
+    "tv": {"width": 1920, "height": 1080, "scale": 1.0, "mobile": False, "touch": False},
+}
+
+
+def _env_allowed_hosts(opt_hosts: tuple[str, ...], cli_hosts: list[str]) -> list[str]:
+    hosts = list(opt_hosts)
+    env_raw = os.environ.get("HA_BROWSER_ALLOWED_HOSTS") or os.environ.get("HOME_AGENT_BROWSER_ALLOWED_HOSTS") or ""
+    for item in env_raw.split(","):
+        if item.strip():
+            hosts.append(item.strip())
+    hosts.extend(cli_hosts)
+    return hosts
+
+
+def _format_console_args(args: list[Any]) -> str:
+    parts: list[str] = []
+    for arg in args:
+        if not isinstance(arg, dict):
+            parts.append(str(arg))
+            continue
+        if "value" in arg:
+            parts.append(str(arg["value"]))
+        elif "description" in arg:
+            parts.append(str(arg["description"]))
+        else:
+            parts.append(json.dumps(arg))
+    return " ".join(parts)
+
+
+def _eval_js(cdp: CDPWebSocketClient, expression: str, *, timeout: float) -> Any:
+    res = cdp.send(
+        "Runtime.evaluate",
+        {
+            "expression": expression,
+            "awaitPromise": True,
+            "returnByValue": True,
+        },
+        timeout=timeout,
+    )
+    if "exceptionDetails" in res:
+        details = res["exceptionDetails"]
+        msg = details.get("text", "Uncaught evaluation error")
+        exc = details.get("exception", {})
+        if isinstance(exc, dict) and exc.get("description"):
+            msg = str(exc["description"])
+        raise CDPError(f"JS evaluation threw: {msg}")
+    result = res.get("result", {})
+    if isinstance(result, dict):
+        if "value" in result:
+            return result["value"]
+        if result.get("type") == "undefined":
+            return None
+        return result.get("description")
+    return None
+
+
+def cmd_discover(args: argparse.Namespace) -> int:
+    opts = load_options()
+    try:
+        ep = resolve_browser_endpoint(
+            override_host=args.cdp_host or "",
+            start_on_demand=bool(args.start),
+            wait_seconds=args.wait_seconds,
+            options=opts,
+        )
+    except BrowserDiscoveryError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    if args.print_endpoint:
+        if not ep.endpoint_url:
+            print("Error: No browser CDP endpoint discovered", file=sys.stderr)
+            return 1
+        print(ep.endpoint_url)
+        return 0
+
+    if args.json:
+        print(json.dumps(ep.to_status_dict(playwright_mcp_enabled=opts.enable_playwright_mcp), indent=2))
+    else:
+        print(f"state={ep.state} endpoint={ep.endpoint_url or 'none'} slug={ep.slug or 'none'} version={ep.browser_version or 'unknown'}")
+    return 0 if ep.state == "ready" else 1
+
+
+def cmd_status(args: argparse.Namespace) -> int:
+    opts = load_options()
+    ep = resolve_browser_endpoint(override_host=args.cdp_host or "", start_on_demand=False, options=opts)
+    status = ep.to_status_dict(playwright_mcp_enabled=opts.enable_playwright_mcp)
+    if ep.state == "ready":
+        try:
+            targets = list_targets(ep.host, ep.port)
+            status["open_pages"] = sum(1 for t in targets if isinstance(t, dict) and t.get("type") == "page")
+        except Exception:
+            status["open_pages"] = None
+    if args.json:
+        print(json.dumps(status, indent=2))
+    else:
+        print(json.dumps(status))
+    return 0
+
+
+def cmd_cleanup(args: argparse.Namespace) -> int:
+    opts = load_options()
+    ep = resolve_browser_endpoint(override_host=args.cdp_host or "", start_on_demand=False, options=opts)
+    closed = cleanup_stale_tabs(ep.host or "127.0.0.1", ep.port)
+    print(json.dumps({"closed_stale_tabs": closed}))
+    return 0
+
+
+def cmd_diff(args: argparse.Namespace) -> int:
+    diff_out = pathlib.Path(args.diff_out) if args.diff_out else None
+    result = compare_pngs(
+        pathlib.Path(args.actual),
+        pathlib.Path(args.baseline),
+        diff_out_path=diff_out,
+        threshold_percent=args.threshold,
+        pixel_tolerance=args.pixel_tolerance,
+        update_baseline=bool(args.update_baseline),
+    )
+    print(json.dumps(result, indent=2))
+    return 0 if result["passed"] else 1
+
+
+def cmd_capture(args: argparse.Namespace) -> int:
+    opts = load_options()
+    deadline = time.monotonic() + max(5.0, float(args.timeout))
+
+    def _remaining(minimum: float = 1.0) -> float:
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise TimeoutError(f"ha-browser timed out after {args.timeout}s")
+        return max(minimum, rem)
+
+    # Resolve viewport from preset + explicit overrides
+    preset = VIEWPORT_PRESETS.get(args.preset or "", {})
+    width = args.width if args.width is not None else int(preset.get("width", 1280))
+    height = args.height if args.height is not None else int(preset.get("height", 800))
+    scale = args.scale if args.scale is not None else float(preset.get("scale", 1.0))
+    mobile = bool(args.mobile or preset.get("mobile", False))
+    touch = bool(args.touch or mobile or preset.get("touch", False))
+
+    raw_target = (args.url or "").strip()
+    serve_dir = pathlib.Path(args.serve).resolve() if args.serve else None
+    if serve_dir is not None and not serve_dir.is_dir():
+        print(f"Error: --serve directory does not exist: {serve_dir}", file=sys.stderr)
+        return 2
+
+    use_ha_relay = bool(args.ha_relay)
+    ha_auth_session = bool(args.ha_auth_session)
+    if raw_target.startswith("ha://"):
+        use_ha_relay = True
+        ha_auth_session = True
+        raw_target = "/" + raw_target[len("ha://") :].lstrip("/")
+
+    if not raw_target:
+        if serve_dir is not None or use_ha_relay:
+            raw_target = "/"
+        else:
+            print("Error: specify a URL or use --serve <dir> / --ha-relay", file=sys.stderr)
+            return 2
+
+    # 1. Resolve (and optionally start on demand) the external CDP browser (M2, M3)
+    try:
+        ep = resolve_browser_endpoint(
+            override_host=args.cdp_host or "",
+            start_on_demand=not args.no_start,
+            wait_seconds=args.wait_seconds,
+            options=opts,
+        )
+    except BrowserDiscoveryError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+
+    # 2. Start temporary static server and/or authenticated HA relay if requested (M5, M6)
+    relay: BrowserRelayServer | None = None
+    callback_host = ""
+    target_url = raw_target
+
+    if serve_dir is not None or use_ha_relay:
+        browser_ips = resolve_host_ips(ep.host)
+        callback_host = resolve_callback_host(ep.host, ep.port)
+        relay = BrowserRelayServer(
+            allowed_client_ips=browser_ips,
+            serve_dir=serve_dir,
+            ha_relay=use_ha_relay,
+        )
+        relay_port = relay.start()
+        relay_origin = f"http://{callback_host}:{relay_port}"
+        if "://" not in raw_target:
+            path_part = raw_target if raw_target.startswith("/") else f"/{raw_target}"
+            target_url = f"{relay_origin}{path_part}"
+    else:
+        relay_origin = ""
+
+    # 3. Enforce navigation allowlist BEFORE opening a tab (M8)
+    allow_external = bool(
+        args.allow_external
+        or opts.browser_allow_external
+        or os.environ.get("HOME_AGENT_BROWSER_ALLOW_EXTERNAL") == "1"
+    )
+    policy = UrlPolicy.create(
+        extra_hosts=_env_allowed_hosts(opts.browser_allowed_hosts, args.allow_host or []),
+        relay_host=callback_host,
+        allow_external=allow_external,
+    )
+
+    try:
+        policy.assert_allowed(target_url)
+    except NavigationBlockedError as exc:
+        if relay is not None:
+            relay.close()
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+
+    max_tabs = int(args.max_tabs or os.environ.get("HOME_AGENT_BROWSER_MAX_TABS") or opts.browser_max_tabs or 4)
+    target_id = ""
+    cdp: CDPWebSocketClient | None = None
+
+    try:
+        target = open_managed_tab(ep.host, ep.port, max_tabs=max_tabs)
+        target_id = str(target["id"])
+        ws_url = str(target.get("webSocketDebuggerUrl") or f"ws://{ep.host}:{ep.port}/devtools/page/{target_id}")
+        ws_host, ws_port, ws_path = rewrite_ws_url(ws_url, ep.host, ep.port)
+
+        cdp = CDPWebSocketClient(ws_host, ws_port, ws_path, connect_timeout=_remaining())
+
+        page_errors: list[dict[str, Any]] = []
+        policy_violations: list[str] = []
+        load_fired = False
+
+        def _on_event(method: str, params: dict[str, Any]) -> None:
+            nonlocal load_fired
+            if method == "Page.loadEventFired":
+                load_fired = True
+                return
+            if method == "Runtime.exceptionThrown":
+                details = params.get("exceptionDetails", {})
+                exc_obj = details.get("exception", {}) if isinstance(details, dict) else {}
+                text = str(exc_obj.get("description") or details.get("text") or "Uncaught page exception")
+                page_errors.append({
+                    "type": "exception",
+                    "text": text,
+                    "url": details.get("url", ""),
+                    "line": details.get("lineNumber"),
+                    "column": details.get("columnNumber"),
+                })
+                return
+            if method == "Runtime.consoleAPICalled":
+                if params.get("type") == "error":
+                    page_errors.append({
+                        "type": "console.error",
+                        "text": _format_console_args(params.get("args", [])),
+                    })
+                return
+            if method == "Log.entryAdded":
+                entry = params.get("entry", {})
+                if isinstance(entry, dict) and entry.get("level") == "error":
+                    page_errors.append({
+                        "type": "log.error",
+                        "text": str(entry.get("text", "")),
+                        "url": str(entry.get("url", "")),
+                    })
+                return
+            if method == "Fetch.requestPaused":
+                req_id = params.get("requestId")
+                req_obj = params.get("request", {})
+                req_url = str(req_obj.get("url", "")) if isinstance(req_obj, dict) else ""
+                ok, reason = policy.check_url(req_url)
+                if not ok:
+                    policy_violations.append(reason)
+                    cdp.send_async("Fetch.failRequest", {"requestId": req_id, "errorReason": "BlockedByClient"})
+                else:
+                    cdp.send_async("Fetch.continueRequest", {"requestId": req_id})
+
+        cdp.on_event(_on_event)
+
+        # Enable core CDP domains and defeat browser cache (M4, M5)
+        cdp.send("Page.enable", timeout=_remaining())
+        cdp.send("Runtime.enable", timeout=_remaining())
+        cdp.send("Network.enable", timeout=_remaining())
+        cdp.send("Log.enable", timeout=_remaining())
+        cdp.send("Network.setCacheDisabled", {"cacheDisabled": True}, timeout=_remaining())
+
+        # Enforce allowlist on document navigations & HTTP/JS redirects (M8)
+        if not policy.allow_external:
+            cdp.send(
+                "Fetch.enable",
+                {"patterns": [{"urlPattern": "*", "resourceType": "Document", "requestStage": "Request"}]},
+                timeout=_remaining(),
+            )
+
+        # Configure viewport & emulation (M4)
+        cdp.send(
+            "Emulation.setDeviceMetricsOverride",
+            {
+                "width": width,
+                "height": height,
+                "deviceScaleFactor": scale,
+                "mobile": mobile,
+            },
+            timeout=_remaining(),
+        )
+        if touch:
+            cdp.send("Emulation.setTouchEmulationEnabled", {"enabled": True, "maxTouchPoints": 5}, timeout=_remaining())
+        if args.timezone:
+            cdp.send("Emulation.setTimezoneOverride", {"timezoneId": args.timezone}, timeout=_remaining())
+        if args.user_agent:
+            cdp.send("Emulation.setUserAgentOverride", {"userAgent": args.user_agent}, timeout=_remaining())
+        if args.reduced_motion or args.freeze_animations:
+            cdp.send(
+                "Emulation.setEmulatedMedia",
+                {"features": [{"name": "prefers-reduced-motion", "value": "reduce"}]},
+                timeout=_remaining(),
+            )
+
+        # Pre-load deterministic / relay-auth injection scripts (S2, M6)
+        if args.freeze_time:
+            ts_ms = parse_freeze_timestamp_ms(args.freeze_time)
+            cdp.send("Page.addScriptToEvaluateOnNewDocument", {"source": build_freeze_time_script(ts_ms)}, timeout=_remaining())
+        if args.freeze_animations:
+            cdp.send("Page.addScriptToEvaluateOnNewDocument", {"source": FREEZE_ANIMATIONS_SCRIPT}, timeout=_remaining())
+        if ha_auth_session and relay_origin:
+            cdp.send(
+                "Page.addScriptToEvaluateOnNewDocument",
+                {"source": build_ha_relay_auth_script(relay_origin)},
+                timeout=_remaining(),
+            )
+
+        # Navigate
+        nav_res = cdp.send("Page.navigate", {"url": target_url}, timeout=_remaining())
+        if nav_res.get("errorText"):
+            if policy_violations:
+                raise NavigationBlockedError(policy_violations[0])
+            raise CDPError(f"Navigation failed: {nav_res['errorText']}")
+
+        # Wait for load event
+        load_wait_deadline = min(deadline, time.monotonic() + 20.0)
+        while not load_fired and time.monotonic() < load_wait_deadline:
+            cdp.pump_events(0.15)
+            if policy_violations:
+                raise NavigationBlockedError(policy_violations[0])
+
+        # Wait for optional selector / JS condition / fixed delay (M4)
+        if args.wait_selector:
+            sel_expr = f"Boolean(document.querySelector({json.dumps(args.wait_selector)}))"
+            while True:
+                if _eval_js(cdp, sel_expr, timeout=_remaining()):
+                    break
+                cdp.pump_events(0.15)
+                _remaining()
+
+        if args.wait_js:
+            while True:
+                if _eval_js(cdp, f"Boolean({args.wait_js})", timeout=_remaining()):
+                    break
+                cdp.pump_events(0.15)
+                _remaining()
+
+        if args.wait_ms and args.wait_ms > 0:
+            cdp.pump_events(args.wait_ms / 1000.0)
+        else:
+            cdp.pump_events(0.15)
+
+        if policy_violations:
+            raise NavigationBlockedError(policy_violations[0])
+
+        output: dict[str, Any] = {
+            "url": target_url,
+            "viewport": {"width": width, "height": height, "scale": scale, "mobile": mobile, "touch": touch},
+            "errors": page_errors,
+        }
+
+        if args.eval:
+            output["eval"] = _eval_js(cdp, args.eval, timeout=_remaining())
+
+        if args.layout_check:
+            output["layout"] = _eval_js(
+                cdp,
+                build_layout_check_js(touch=touch, panel_selector=args.panel_selector or ""),
+                timeout=_remaining(),
+            )
+
+        if args.screenshot:
+            shot_params: dict[str, Any] = {"format": "png", "fromSurface": True}
+            if args.full_page:
+                shot_params["captureBeyondViewport"] = True
+            shot_res = cdp.send("Page.captureScreenshot", shot_params, timeout=_remaining())
+            png_bytes = base64.b64decode(shot_res["data"])
+            shot_path = pathlib.Path(args.screenshot)
+            shot_path.parent.mkdir(parents=True, exist_ok=True)
+            shot_path.write_bytes(png_bytes)
+            output["screenshot"] = str(shot_path)
+
+            if args.baseline:
+                diff_out = (
+                    pathlib.Path(args.diff_out)
+                    if args.diff_out
+                    else shot_path.with_suffix(".diff.png")
+                )
+                output["diff"] = compare_pngs(
+                    shot_path,
+                    pathlib.Path(args.baseline),
+                    diff_out_path=diff_out,
+                    threshold_percent=args.threshold,
+                    pixel_tolerance=args.pixel_tolerance,
+                    update_baseline=bool(args.update_baseline),
+                )
+
+        # Print structured output
+        if args.eval and not args.json and not args.screenshot and not args.layout_check:
+            print(json.dumps(output["eval"], indent=2))
+        else:
+            print(json.dumps(output, indent=2))
+
+        if page_errors:
+            print(f"[ha-browser] Captured {len(page_errors)} page/console error(s):", file=sys.stderr)
+            for err in page_errors:
+                print(f"  - [{err['type']}] {err['text']}", file=sys.stderr)
+
+        exit_code = 0
+        if args.fail_on_error and page_errors:
+            exit_code = 1
+        if args.fail_on_layout and output.get("layout") and not output["layout"].get("passed", True):
+            exit_code = 1
+        if output.get("diff") and not output["diff"].get("passed", True):
+            exit_code = 1
+        return exit_code
+
+    except NavigationBlockedError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 3
+    except (CDPError, TimeoutError, FileNotFoundError, OSError, ValueError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    finally:
+        # M4 & Acceptance Test #7: ALWAYS close the tab we opened and stop the temporary server
+        if cdp is not None:
+            if target_id:
+                try:
+                    cdp.send("Target.closeTarget", {"targetId": target_id}, timeout=3.0)
+                except Exception:
+                    pass
+            cdp.close()
+        if target_id:
+            close_target_http(ep.host, ep.port, target_id)
+            unregister_tab(target_id)
+        if relay is not None:
+            relay.close()
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="ha-browser",
+        description="Headless Chromium CDP verification CLI for Home Agent (no MCP required).",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    # capture / open / shot
+    p_cap = sub.add_parser("capture", aliases=["open", "shot"], help="Load a URL or local directory in headless Chromium")
+    p_cap.add_argument("url", nargs="?", default="", help="URL to open (or path relative to --serve, or ha:///lovelace/0)")
+    p_cap.add_argument("--cdp-host", default="", help="Override external CDP host or host:port")
+    p_cap.add_argument("--no-start", action="store_true", help="Do not auto-start the Playwright Browser App via Supervisor")
+    p_cap.add_argument("--wait-seconds", type=float, default=DEFAULT_START_WAIT_SECONDS, help="Max wait for browser startup (default: 120s)")
+    p_cap.add_argument("--serve", default="", help="Serve a local directory temporarily (browser-container-only, no-cache)")
+    p_cap.add_argument("--ha-relay", action="store_true", help="Relay /api, /auth, and /api/websocket through Home Agent with server-side auth")
+    p_cap.add_argument("--ha-auth-session", action="store_true", help="Seed opaque relay-only HA frontend session (never exposes SUPERVISOR_TOKEN)")
+    p_cap.add_argument("--preset", choices=tuple(VIEWPORT_PRESETS.keys()), default="", help="Viewport preset (phone, tablet, desktop, tv)")
+    p_cap.add_argument("--width", type=int, default=None, help="Viewport width in CSS pixels (default: 1280)")
+    p_cap.add_argument("--height", type=int, default=None, help="Viewport height in CSS pixels (default: 800)")
+    p_cap.add_argument("--scale", "--dpr", dest="scale", type=float, default=None, help="Device scale factor (default: 1.0)")
+    p_cap.add_argument("--mobile", action="store_true", help="Enable mobile viewport emulation")
+    p_cap.add_argument("--touch", action="store_true", help="Enable touch event emulation")
+    p_cap.add_argument("--timezone", default="", help="IANA timezone override (e.g. America/New_York)")
+    p_cap.add_argument("--user-agent", default="", help="Custom User-Agent header override")
+    p_cap.add_argument("--reduced-motion", action="store_true", help="Emulate prefers-reduced-motion: reduce")
+    p_cap.add_argument("--freeze-time", default="", help="Freeze JS Date to ISO-8601 timestamp or epoch ms (S2)")
+    p_cap.add_argument("--freeze-animations", action="store_true", help="Disable CSS transitions/animations for repeatable shots (S2)")
+    p_cap.add_argument("--wait-selector", default="", help="Wait until CSS selector exists in DOM")
+    p_cap.add_argument("--wait-js", default="", help="Wait until JS expression evaluates truthy")
+    p_cap.add_argument("--wait-ms", type=int, default=0, help="Fixed wait delay in milliseconds")
+    p_cap.add_argument("--eval", default="", help="Evaluate JS expression and print JSON result")
+    p_cap.add_argument("-o", "--screenshot", default="", help="Save PNG screenshot to this path")
+    p_cap.add_argument("--full-page", action="store_true", help="Capture full scrollable page")
+    p_cap.add_argument("--fail-on-error", action="store_true", help="Exit non-zero if any uncaught exception or console.error occurs")
+    p_cap.add_argument("--layout-check", action="store_true", help="Run layout geometry checks (overflow, clipped text, overlaps, tap targets)")
+    p_cap.add_argument("--panel-selector", default="", help="Custom CSS selector for panel overlap checks")
+    p_cap.add_argument("--fail-on-layout", action="store_true", help="Exit non-zero if --layout-check reports issues")
+    p_cap.add_argument("--baseline", default="", help="Compare screenshot against baseline PNG (S1)")
+    p_cap.add_argument("--diff-out", default="", help="Output path for visual diff PNG")
+    p_cap.add_argument("--threshold", type=float, default=0.1, help="Max allowed differing pixel percentage (default: 0.1)")
+    p_cap.add_argument("--pixel-tolerance", type=int, default=4, help="Per-channel RGB tolerance 0-255 (default: 4)")
+    p_cap.add_argument("--update-baseline", action="store_true", help="Accept captured screenshot as new baseline PNG")
+    p_cap.add_argument("--allow-host", action="append", default=[], help="Allow an extra host for this invocation (repeatable)")
+    p_cap.add_argument("--allow-external", action="store_true", help="Opt in to external navigation for this invocation")
+    p_cap.add_argument("--max-tabs", type=int, default=0, help="Override concurrent tab cap for this run")
+    p_cap.add_argument("--timeout", type=float, default=45.0, help="Per-command timeout in seconds (default: 45)")
+    p_cap.add_argument("--json", action="store_true", help="Always output full structured JSON envelope")
+    p_cap.set_defaults(func=cmd_capture)
+
+    # discover
+    p_disc = sub.add_parser("discover", help="Discover (and optionally start) the external Playwright Browser App")
+    p_disc.add_argument("--cdp-host", default="", help="Override external CDP host or host:port")
+    p_disc.add_argument("--start", action="store_true", help="Start the discovered browser App via Supervisor if stopped")
+    p_disc.add_argument("--wait-seconds", type=float, default=DEFAULT_START_WAIT_SECONDS, help="Max startup wait (default: 120s)")
+    p_disc.add_argument("--print-endpoint", action="store_true", help="Print only http://host:port for scripting")
+    p_disc.add_argument("--json", action="store_true", help="Print JSON output")
+    p_disc.set_defaults(func=cmd_discover)
+
+    # status
+    p_stat = sub.add_parser("status", help="Show browser discovery state, version, and open page count")
+    p_stat.add_argument("--cdp-host", default="", help="Override external CDP host or host:port")
+    p_stat.add_argument("--json", action="store_true", help="Pretty-print JSON output")
+    p_stat.set_defaults(func=cmd_status)
+
+    # diff
+    p_diff = sub.add_parser("diff", help="Compare two PNG screenshots and optionally generate a diff PNG")
+    p_diff.add_argument("actual", help="Path to actual screenshot PNG")
+    p_diff.add_argument("baseline", help="Path to baseline PNG")
+    p_diff.add_argument("--diff-out", default="", help="Write highlighted diff PNG to this path")
+    p_diff.add_argument("--threshold", type=float, default=0.1, help="Max allowed differing pixel percentage (default: 0.1)")
+    p_diff.add_argument("--pixel-tolerance", type=int, default=4, help="Per-channel RGB tolerance 0-255 (default: 4)")
+    p_diff.add_argument("--update-baseline", action="store_true", help="Copy actual PNG over baseline PNG")
+    p_diff.set_defaults(func=cmd_diff)
+
+    # cleanup
+    p_clean = sub.add_parser("cleanup", help="Close stale tabs left by crashed ha-browser runs")
+    p_clean.add_argument("--cdp-host", default="", help="Override external CDP host or host:port")
+    p_clean.set_defaults(func=cmd_cleanup)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    return int(args.func(args))
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

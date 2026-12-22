@@ -8,7 +8,8 @@ Home Assistant **Apps** (formerly Add-ons) for running **Google Antigravity (`ag
 
 | App | Description |
 | :--- | :--- |
-| [**Home Agent**](home-agent/) | Dual-harness AI workbench combining **Google Antigravity (`agy`)** and **Pi Coding Agent (`pi`)**, with a remote multi-session **PI WEB** workspace over Home Assistant Ingress, **Antigravity Remote Control** (web + native iOS/Android), optional **Antigravity Local Hub**, a guaranteed fallback web terminal, Home Assistant MCP + WebSocket tooling, and a Git config safety guard. |
+| [**Home Agent**](home-agent/) | Dual-harness AI workbench combining **Google Antigravity (`agy`)** and **Pi Coding Agent (`pi`)**, with a remote multi-session **PI WEB** workspace over Home Assistant Ingress, **Antigravity Remote Control** (web + native iOS/Android), optional **Antigravity Local Hub**, a guaranteed fallback web terminal, Home Assistant MCP + WebSocket tooling, headless browser verification (`ha-browser`), and Git/PR safety guards. |
+| [**Playwright Browser**](playwright-browser/) | Companion headless Chromium App with **ANGLE/SwiftShader software WebGL** exposing Chrome DevTools Protocol (CDP) strictly on the internal Home Assistant App network (`boot: manual`, started on demand by Home Agent, never published to the host). |
 
 ## Installation
 
@@ -18,6 +19,7 @@ Or manually in Home Assistant:
 1. Open **Settings → Apps → Install app → ⋮ → Repositories**.
 2. Add `https://github.com/cmmichael/ha-agent-apps`.
 3. Install **Home Agent**, review the **Configuration** tab, and click **Start**.
+4. *(Optional, for visual dashboard/page verification)* Install **Playwright Browser** — leave it on manual boot and Home Agent will discover and start it on demand whenever `ha-browser` runs.
 
 ## Why Both `agy` and `pi` in One App?
 
@@ -27,16 +29,15 @@ Or manually in Home Assistant:
 ## Development & Verification
 
 ```bash
-make lint          # Validate App manifests, schemas, translations, and shell syntax
+make lint          # Validate App manifests, schemas, translations, shell syntax, and public hygiene
 make test          # Run unit & integration tests
-make docker-smoke  # Build the container image and run live startup/HTTP/health checks
+make docker-smoke  # Build container images and run live AppArmor + headless browser acceptance tests
 ```
 
 ## Roadmap
 
-- **v0.1 (Current):** Core dual-harness App (`agy` + `pi`), Remote UI (`PI WEB` on HA Ingress + `agy` Remote Control + optional `agy --hub` + fallback `ttyd`/`tmux` terminal), `hass-mcp`, `ha-ws`, `ha` CLI, and `ha-git-guard`.
+- **v0.1 (Current):** Core dual-harness App (`agy` + `pi`), Remote UI (`PI WEB` on HA Ingress + `agy` Remote Control + optional `agy --hub` + fallback `ttyd`/`tmux` terminal), `hass-mcp`, `ha-ws`, `ha` CLI, `ha-git-guard`, `ha-public-hygiene` hooks, and companion **Playwright Browser** App with `ha-browser` CLI (WebGL, authenticated HA relay, visual diff, layout checks).
 - **v0.2 (Planned):** Guarded read-only Scheduled Jobs with per-run HA token broker, HA notification routing, and active-session / usage sensors.
-- **v0.3 (Planned):** Companion headless browser App for visual Lovelace dashboard inspection.
 
 ## License
 
