@@ -27,7 +27,6 @@ backup_exclude:
   - "cache/*"
   - "npm-cache/*"
 # All settings are managed inside the Home Agent Web UI (/data/state/settings.json).
-options: {}
-schema: {}
+# options and schema are intentionally omitted (Supervisor defaults both to empty).
 environment:
   TERM: xterm-256color
