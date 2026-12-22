@@ -128,7 +128,7 @@ def main(argv: list[str]) -> int:
 
         # 7. Verify gh and ha CLIs exist and run
         exec_in_container(name, ["gh", "--version"])
-        exec_in_container(name, ["ha", "version"])
+        exec_in_container(name, ["ha", "--help"])
 
         print("[OK] Hardened Docker smoke test passed:")
         print(f"     PI WEB relative assets verified: {asset_refs}")
