@@ -31,6 +31,13 @@
       reply:
         "<p>Downstairs lights are off and <strong>Night Mode</strong> is armed.</p>" +
         "<p>One heads-up: <strong>Back Porch Door</strong> is still unlocked (battery 84%). Want me to lock it now?</p>",
+      visual:
+        '<div class="msg-kv">' +
+        '  <div class="msg-kv-item"><span class="msg-kv-k">Downstairs Lights</span><span class="msg-kv-v ok">All Off (6)</span></div>' +
+        '  <div class="msg-kv-item"><span class="msg-kv-k">Alarm Panel</span><span class="msg-kv-v ok">Armed Night</span></div>' +
+        '  <div class="msg-kv-item"><span class="msg-kv-k">Back Porch Door</span><span class="msg-kv-v warn">Unlocked · 84%</span></div>' +
+        '  <div class="msg-kv-item"><span class="msg-kv-k">Front &amp; Garage</span><span class="msg-kv-v ok">Locked</span></div>' +
+        "</div>",
       code: null,
     },
     config: {
@@ -43,10 +50,16 @@
       ],
       reply:
         "<p>Added <strong>Hallway Bedtime Dim</strong>, validated your configuration cleanly, and reloaded automations.</p>",
+      visual: null,
       code:
         '<span class="add">+ alias: Hallway Bedtime Dim</span>\n' +
-        '<span class="add">+ trigger: { platform: time, at: "22:00:00" }</span>\n' +
-        '<span class="add">+ action: light.turn_on (brightness_pct: 15)</span>',
+        '<span class="add">+ trigger:</span>\n' +
+        '<span class="add">+   - platform: time</span>\n' +
+        '<span class="add">+     at: "22:00:00"</span>\n' +
+        '<span class="add">+ action:</span>\n' +
+        '<span class="add">+   - service: light.turn_on</span>\n' +
+        '<span class="add">+     target: { area_id: hallway }</span>\n' +
+        '<span class="add">+     data: { brightness_pct: 15, transition: 4 }</span>',
     },
     backup: {
       prompt:
@@ -58,7 +71,14 @@
       ],
       reply:
         "<p>Full backup <strong>Pre-Update Snapshot</strong> completed and verified on disk.</p>" +
-        "<p>You have <strong>2 non-breaking updates</strong> waiting (Matter Server and ESPHome). Ready whenever you want to apply them.</p>",
+        "<p>Two non-breaking updates are ready whenever you want to apply them:</p>",
+      visual:
+        '<div class="msg-kv">' +
+        '  <div class="msg-kv-item"><span class="msg-kv-k">Backup Archive</span><span class="msg-kv-v ok">418 MB · Verified</span></div>' +
+        '  <div class="msg-kv-item"><span class="msg-kv-k">Storage Free</span><span class="msg-kv-v ok">64.2 GB</span></div>' +
+        '  <div class="msg-kv-item"><span class="msg-kv-k">Matter Server</span><span class="msg-kv-v">7.0.1 → 7.1.0</span></div>' +
+        '  <div class="msg-kv-item"><span class="msg-kv-k">ESPHome</span><span class="msg-kv-v">2026.11 → 2026.12</span></div>' +
+        "</div>",
       code: null,
     },
     diagnose: {
@@ -66,14 +86,18 @@
         "Why did my living room motion lights stop triggering last night?",
       steps: [
         { label: "Inspected automation trace", detail: "last run 21:14" },
-        { label: "Scanned Home Assistant core logs", detail: "1 warning" },
+        { label: "Scanned Home Assistant core logs", detail: "2 warnings" },
         { label: "Checked sensor.living_motion", detail: "unavailable" },
       ],
       reply:
         "<p>Your automation is fine — <strong>Living Room Motion</strong> dropped off Zigbee at 21:18 after reporting <strong>4% battery</strong>.</p>" +
         "<p>I can add a low-battery notification rule for all motion sensors once you swap the cell.</p>",
+      visual: null,
       code:
-        '<span class="muted">21:18:04 WARNING</span> Zigbee device living_motion offline (last battery: 4%)',
+        '<span class="muted">21:14:02 INFO </span> living_motion_lights triggered (180s)\n' +
+        '<span class="muted">21:18:04 WARN </span> zha.living_motion battery low (4%)\n' +
+        '<span class="muted">21:18:19 WARN </span> sensor.living_motion → unavailable\n' +
+        '<span class="add">✓ Root cause: </span> dead CR2450 cell (automation healthy)',
     },
   };
 
@@ -84,9 +108,35 @@
   const wrapEl = document.getElementById("showcase-wrap");
   const tabs = document.querySelectorAll(".scenario-tab");
   const bodyEl = document.getElementById("showcase-body");
-  const promptEl = document.getElementById("showcase-prompt");
-  const stepsEl = document.getElementById("showcase-steps");
-  const replyEl = document.getElementById("showcase-reply");
+
+  const panels = {};
+  if (bodyEl) {
+    bodyEl.innerHTML = "";
+    ORDER.forEach((key) => {
+      const item = SCENARIOS[key];
+      const panel = document.createElement("div");
+      panel.className = "scenario-panel";
+      panel.dataset.scenario = key;
+      panel.setAttribute("role", "tabpanel");
+      panel.setAttribute("aria-hidden", "true");
+      panel.innerHTML =
+        `<div class="msg-user">${item.prompt}</div>` +
+        `<div class="agent-steps">${item.steps
+          .map(
+            (step) =>
+              `<div class="agent-step">` +
+              `<span class="agent-step-left"><span class="step-check">✓</span><span>${step.label}</span></span>` +
+              `<span class="step-detail">${step.detail}</span>` +
+              `</div>`
+          )
+          .join("")}</div>` +
+        `<div class="msg-agent">${item.reply}${item.visual || ""}${
+          item.code ? `<div class="msg-code">${item.code}</div>` : ""
+        }</div>`;
+      bodyEl.appendChild(panel);
+      panels[key] = panel;
+    });
+  }
 
   let currentIdx = 0;
   let cycleTimer = null;
@@ -117,8 +167,7 @@
   }
 
   function renderScenario(key, restartTimer) {
-    const item = SCENARIOS[key];
-    if (!item || !bodyEl) return;
+    if (!panels[key]) return;
 
     const idx = ORDER.indexOf(key);
     if (idx !== -1) currentIdx = idx;
@@ -133,25 +182,11 @@
       }
     });
 
-    bodyEl.classList.add("switching");
-    window.setTimeout(() => {
-      promptEl.textContent = item.prompt;
-      stepsEl.innerHTML = item.steps
-        .map(
-          (step) =>
-            `<div class="agent-step">` +
-            `<span class="agent-step-left"><span class="step-check">✓</span><span>${step.label}</span></span>` +
-            `<span class="step-detail">${step.detail}</span>` +
-            `</div>`
-        )
-        .join("");
-
-      replyEl.innerHTML =
-        item.reply +
-        (item.visual || "") +
-        (item.code ? `<div class="msg-code">${item.code}</div>` : "");
-      bodyEl.classList.remove("switching");
-    }, 110);
+    ORDER.forEach((k) => {
+      const active = k === key;
+      panels[k].classList.toggle("active", active);
+      panels[k].setAttribute("aria-hidden", active ? "false" : "true");
+    });
 
     if (restartTimer) {
       remainingMs = CYCLE_MS;
