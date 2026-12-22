@@ -380,6 +380,133 @@ class TestFirstRun(unittest.TestCase):
             self.assertEqual(len(res_sugs), 1)
             self.assertIn("1 partial backup(s) exist", res_sugs[0]["detail"])
 
+    def _load_first_run_module(self):
+        import importlib.machinery
+        import importlib.util
+
+        loader = importlib.machinery.SourceFileLoader("ha_first_run_testmod", str(FIRST_RUN_BIN))
+        spec = importlib.util.spec_from_loader("ha_first_run_testmod", loader)
+        assert spec is not None and spec.loader is not None
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod
+
+    def test_seed_agy_creates_welcome_thread_suppresses_hook_and_cleans_on_reset(self) -> None:
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        mod = self._load_first_run_module()
+        secret_sup = "sup-token-seed-test-789"
+        conv_uuid = "11111111-2222-3333-4444-555555555555"
+
+        with tempfile.TemporaryDirectory() as tmp, _MockEnvServers(secret_sup) as srv:
+            tmp_path = pathlib.Path(tmp)
+            opts_path = tmp_path / "options.json"
+            opts_path.write_text(json.dumps({"working_directory": str(tmp_path / "ha")}), encoding="utf-8")
+            env_overrides = {
+                "HOME": tmp,
+                "HOME_AGENT_DATA_DIR": str(tmp_path / "data"),
+                "HOME_AGENT_OPTIONS_PATH": str(opts_path),
+                "HOME_AGENT_STATUS_API_URL": f"http://127.0.0.1:{srv.port}/api/status",
+                "HA_SUPERVISOR_URL": f"http://127.0.0.1:{srv.port}",
+                "SUPERVISOR_TOKEN": secret_sup,
+            }
+
+            calls: list[dict[str, Any]] = []
+
+            def fake_run(cmd: list[str], **kwargs):
+                calls.append({"args": list(cmd), "env": dict(kwargs.get("env") or {})})
+                if cmd[:3] == ["agy", "conversations", "list"]:
+                    return subprocess.CompletedProcess(cmd, 0, "No saved conversations found.\n", "")
+                if cmd[:3] == ["agy", "conversations", "clean"]:
+                    return subprocess.CompletedProcess(cmd, 0, "Deleted 1 conversation(s).\n", "")
+                if cmd[0] == "agy" and "-p" in cmd:
+                    out = json.dumps({"conversation_id": conv_uuid, "status": "SUCCESS", "response": "Welcome!"})
+                    return subprocess.CompletedProcess(cmd, 0, out + "\n", "")
+                return subprocess.CompletedProcess(cmd, 0, "1.6.1\n", "")
+
+            with mock.patch.dict(os.environ, env_overrides, clear=False), mock.patch.object(
+                mod.subprocess, "run", side_effect=fake_run
+            ):
+                # Hook stays quiet while HOME_AGENT_SEEDING_WELCOME=1
+                with mock.patch.dict(os.environ, {"HOME_AGENT_SEEDING_WELCOME": "1"}, clear=False):
+                    buf = io.StringIO()
+                    with redirect_stdout(buf):
+                        self.assertEqual(mod.run_agy_session_start(), 0)
+                    self.assertEqual(json.loads(buf.getvalue()), {})
+
+                # Seed runs once on 0 saved conversations
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = mod.main(["seed-agy", "--timeout", "30"])
+                self.assertEqual(rc, 0, buf.getvalue())
+                seeded = json.loads(buf.getvalue())
+                self.assertTrue(seeded["seeded"])
+                self.assertEqual(seeded["conversation_id"], conv_uuid)
+
+                prompt_call = next(c for c in calls if "-p" in c["args"])
+                self.assertEqual(prompt_call["env"].get("HOME_AGENT_SEEDING_WELCOME"), "1")
+                prompt_text = prompt_call["args"][prompt_call["args"].index("-p") + 1]
+                self.assertTrue(prompt_text.startswith("Welcome to Home Agent — initial Home Assistant diagnostic audit"))
+                self.assertNotIn(secret_sup, prompt_text)
+
+                # Hook stays quiet after welcome thread is seeded
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    self.assertEqual(mod.run_agy_session_start(), 0)
+                self.assertEqual(json.loads(buf.getvalue()), {})
+
+                # Second seed is skipped idempotently
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc2 = mod.main(["seed-agy"])
+                self.assertEqual(rc2, 0)
+                self.assertEqual(json.loads(buf.getvalue())["skipped"], "already_seeded")
+
+                # Reset removes welcome marker and cleans the seeded conversation
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc_rst = mod.main(["reset"])
+                self.assertEqual(rc_rst, 0)
+                rst_data = json.loads(buf.getvalue())
+                self.assertEqual(rst_data["deleted_welcome_conversation"], conv_uuid)
+                self.assertFalse((tmp_path / "data/state/agy-welcome-seeded.json").exists())
+
+    def test_seed_agy_skips_when_existing_conversations_present(self) -> None:
+        import io
+        from contextlib import redirect_stdout
+        from unittest import mock
+
+        mod = self._load_first_run_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            env_overrides = {
+                "HOME": tmp,
+                "HOME_AGENT_DATA_DIR": str(tmp_path / "data"),
+            }
+
+            def fake_run(cmd: list[str], **_kwargs):
+                if cmd[:3] == ["agy", "conversations", "list"]:
+                    out = (
+                        "ID                                    SIZE  MODIFIED  STATUS  TITLE\n"
+                        "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee  1 MB  now       idle    Existing chat\n"
+                    )
+                    return subprocess.CompletedProcess(cmd, 0, out, "")
+                raise AssertionError(f"Unexpected command: {cmd}")
+
+            with mock.patch.dict(os.environ, env_overrides, clear=False), mock.patch.object(
+                mod.subprocess, "run", side_effect=fake_run
+            ):
+                buf = io.StringIO()
+                with redirect_stdout(buf):
+                    rc = mod.main(["seed-agy"])
+                self.assertEqual(rc, 0, buf.getvalue())
+                out = json.loads(buf.getvalue())
+                self.assertFalse(out["seeded"])
+                self.assertEqual(out["skipped"], "existing_conversations")
+                self.assertEqual(out["existing_count"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

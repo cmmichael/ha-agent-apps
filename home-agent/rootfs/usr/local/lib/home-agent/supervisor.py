@@ -8,6 +8,7 @@ import logging
 import os
 import pathlib
 import re
+import shutil
 import signal
 import socket
 import subprocess
@@ -18,7 +19,16 @@ from typing import Any, Callable
 
 from browser_discovery import probe_browser_status
 from config import VALID_AGY_PERMISSION_PRESETS, AppOptions, read_json_safe, write_json_atomic
-from provision import RuntimePaths, apply_agy_permission_preset, resolve_agy_permission_preset
+from provision import (
+    RuntimePaths,
+    apply_agy_permission_preset,
+    configure_antigravity,
+    configure_pi_and_web,
+    resolve_agy_permission_preset,
+    setup_persistent_links,
+    sync_agent_instructions,
+    sync_bundled_skills,
+)
 
 LOG = logging.getLogger("home-agent.supervisor")
 HUB_TOKEN_RE = re.compile(r"http://(?:localhost|127\.0\.0\.1):(\d+)/#t=([A-Za-z0-9_-]+)")
@@ -502,6 +512,9 @@ class HomeAgentSupervisor:
         self._agy_hub_token = ""
         self._agy_rc_state_file = paths.state_dir / "agy-remote-control.json"
         self._agy_preset_state_file = paths.state_dir / "agy-permission-preset.json"
+        self._agy_welcome_marker = paths.state_dir / "agy-welcome-seeded.json"
+        self._agy_welcome_seeding = False
+        self._agy_welcome_attempted = False
         self.agy_remote_enabled = self._load_agy_remote_enabled()
         self.agy_permission_preset = resolve_agy_permission_preset(options, paths)
         self.browser_status: dict[str, Any] = {
@@ -597,6 +610,15 @@ class HomeAgentSupervisor:
             "active_turns": None,
         }
 
+    def _empty_pi_web_stats(self) -> dict[str, Any]:
+        return {
+            "sessions_active": None,
+            "sessions_waiting": None,
+            "sessions_unread": None,
+            "sessions_total": None,
+            "projects_total": None,
+        }
+
     def _apply_agy_auth_locked(self, auth: dict[str, Any], now: float) -> tuple[bool, bool]:
         prev = self.agy_signed_in
         signed_in = bool(auth.get("signed_in"))
@@ -611,6 +633,76 @@ class HomeAgentSupervisor:
             self.agy_last_stats_check = 0.0
         return prev, signed_in
 
+    def _should_seed_welcome_locked(self) -> bool:
+        """Return True when we should seed a one-time welcome audit before starting Remote Control."""
+        if not self.options.auto_seed_welcome:
+            return False
+        if self._agy_welcome_seeding or self._agy_welcome_attempted:
+            return False
+        if self.agy_rc_proc is not None and self.agy_rc_proc.running:
+            return False
+        if (self.paths.state_dir / "first-run-completed.json").is_file():
+            return False
+        if self._agy_welcome_marker.is_file():
+            return False
+        return True
+
+    def _run_welcome_seed_command(self) -> None:
+        """Execute `ha-first-run seed-agy` sequentially before starting `agy --remote-control server run`."""
+        env = dict(self.base_env)
+        env["HOME_AGENT_DATA_DIR"] = str(self.paths.data_dir)
+        cmd = [str(self.paths.first_run_bin), "seed-agy", "--timeout", "90"]
+        LOG.info("Seeding initial Antigravity welcome & Home Assistant audit conversation")
+        try:
+            res = subprocess.run(
+                cmd,
+                cwd=self.options.working_directory if pathlib.Path(self.options.working_directory).is_dir() else None,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=115.0,
+                check=False,
+            )
+            if res.returncode == 0:
+                LOG.info("Antigravity welcome seed step completed: %s", (res.stdout or "").strip()[:240])
+            else:
+                LOG.warning(
+                    "Antigravity welcome seed exited %d: %s",
+                    res.returncode,
+                    (res.stderr or res.stdout or "").strip()[:240],
+                )
+        except Exception as exc:
+            LOG.warning("Antigravity welcome seed failed: %s", exc)
+
+    def _maybe_start_welcome_seed(self) -> bool:
+        """Start sequential welcome seeding in a background thread if eligible. Returns True if seeding is active."""
+        with self.lock:
+            if self._agy_welcome_seeding:
+                return True
+            if not self._should_seed_welcome_locked():
+                return False
+            self._agy_welcome_seeding = True
+            self._agy_welcome_attempted = True
+
+        def _worker() -> None:
+            try:
+                self._run_welcome_seed_command()
+            finally:
+                now = time.monotonic()
+                with self.lock:
+                    self._agy_welcome_seeding = False
+                    self.agy_last_stats_check = 0.0
+                    should_start_rc = self.agy_remote_enabled and self.agy_signed_in
+                    if should_start_rc:
+                        proc = self._ensure_agy_rc_proc()
+                        proc.tripped = False
+                        proc.fast_fails = 0
+                        proc.next_start_at = 0.0
+                        proc.tick(now)
+
+        threading.Thread(target=_worker, name="agy-welcome-seed", daemon=True).start()
+        return True
+
     def set_agy_remote_enabled(self, enabled: bool) -> dict[str, Any]:
         """Enable or disable Antigravity Remote Control at runtime and persist across restarts."""
         try:
@@ -620,19 +712,23 @@ class HomeAgentSupervisor:
 
         auth = probe_agy_auth(self.base_env)
         now = time.monotonic()
+        start_rc = False
         with self.lock:
             self.agy_remote_enabled = bool(enabled)
             _, signed_in = self._apply_agy_auth_locked(auth, now)
             if enabled:
                 self._agy_fast_poll_until = max(self._agy_fast_poll_until, now + 300.0)
+                start_rc = signed_in
+            elif self.agy_rc_proc is not None:
+                self.agy_rc_proc.stop()
+
+        if start_rc and not self._maybe_start_welcome_seed():
+            with self.lock:
                 proc = self._ensure_agy_rc_proc()
                 proc.tripped = False
                 proc.fast_fails = 0
                 proc.next_start_at = 0.0
-                if signed_in:
-                    proc.tick(now)
-            elif self.agy_rc_proc is not None:
-                self.agy_rc_proc.stop()
+                proc.tick(now)
         return self.status_snapshot()
 
     def sign_out_agy(self) -> dict[str, Any]:
@@ -703,13 +799,15 @@ class HomeAgentSupervisor:
             self.agy_remote_enabled = True
             _, signed_in = self._apply_agy_auth_locked(auth, now)
             self._agy_fast_poll_until = now + 300.0
-            proc = self._ensure_agy_rc_proc()
-            proc.tripped = False
-            proc.fast_fails = 0
-            proc.next_start_at = 0.0
 
         if signed_in and not force_login:
-            proc.tick(now)
+            if not self._maybe_start_welcome_seed():
+                with self.lock:
+                    proc = self._ensure_agy_rc_proc()
+                    proc.tripped = False
+                    proc.fast_fails = 0
+                    proc.next_start_at = 0.0
+                    proc.tick(now)
             return {
                 "ok": True,
                 "already_signed_in": True,
@@ -900,6 +998,8 @@ class HomeAgentSupervisor:
             if self.agy_remote_enabled:
                 if not self.agy_signed_in:
                     rc_state = "awaiting_login"
+                elif self._agy_welcome_seeding:
+                    rc_state = "seeding_welcome"
                 elif self.agy_rc_proc is not None:
                     rc_state = self.agy_rc_proc.state()
                     if self.agy_rc_proc.running and self.agy_rc_proc.started_at > 0:
@@ -955,34 +1055,135 @@ class HomeAgentSupervisor:
                 "browser": dict(self.browser_status),
             }
 
-    def reset_onboarding(self) -> dict[str, Any]:
-        """Reset Antigravity sign-in, runtime overrides, and first-run marker for clean onboarding tests."""
+    def _clear_dir_contents(self, directory: pathlib.Path, removed: list[str]) -> None:
+        if not directory.is_dir():
+            return
+        for child in list(directory.iterdir()):
+            try:
+                if child.is_dir() and not child.is_symlink():
+                    shutil.rmtree(child)
+                else:
+                    child.unlink(missing_ok=True)
+                removed.append(str(child))
+            except OSError as exc:
+                LOG.warning("Could not remove %s during reset: %s", child, exc)
+
+    def reset_onboarding(self, *, full_purge: bool = True, purge_user_notes: bool = False) -> dict[str, Any]:
+        """Reset Antigravity sign-in, onboarding conversations, and Home Agent app-created state."""
+        removed: list[str] = []
+
+        # Capture any seeded welcome conversation ID before deleting markers
+        seeded_meta = read_json_safe(self._agy_welcome_marker, default={})
+        seeded_conv_id = str(seeded_meta.get("conversation_id") or "").strip() if isinstance(seeded_meta, dict) else ""
+
+        if self.agy_hub_proc is not None:
+            self.agy_hub_proc.stop(grace_s=4.0)
+
         signout = self.sign_out_agy()
 
-        for state_file in (
+        # Delete onboarding conversation (or all saved Antigravity conversations on full_purge)
+        clean_cmds: list[list[str]] = []
+        if full_purge:
+            clean_cmds.append(["agy", "conversations", "clean", "-y"])
+        elif seeded_conv_id:
+            clean_cmds.append(["agy", "conversations", "clean", "-y", seeded_conv_id])
+        for cmd in clean_cmds:
+            try:
+                res = subprocess.run(
+                    cmd,
+                    env=self.base_env,
+                    capture_output=True,
+                    text=True,
+                    timeout=15.0,
+                    check=False,
+                )
+                if res.returncode == 0:
+                    removed.append("agy:conversations")
+            except Exception as exc:
+                LOG.warning("Could not clean Antigravity conversations during reset: %s", exc)
+
+        state_files = [
             self._agy_rc_state_file,
             self._agy_preset_state_file,
             self.paths.state_dir / "first-run-completed.json",
-        ):
+            self._agy_welcome_marker,
+            self.paths.state_dir / "browser-tabs.json",
+            self.paths.state_dir / "browser-tabs.lock",
+        ]
+        if full_purge:
+            state_files.extend([
+                self.paths.state_dir / "public-hygiene-denylist.txt",
+                self.paths.pi_state / "agent" / "auth.json",
+            ])
+
+        for state_file in state_files:
             try:
-                state_file.unlink(missing_ok=True)
+                if state_file.exists() or state_file.is_symlink():
+                    state_file.unlink(missing_ok=True)
+                    removed.append(str(state_file))
             except OSError as exc:
                 LOG.warning("Could not remove %s during reset: %s", state_file, exc)
 
+        if full_purge:
+            for state_subdir in (
+                self.paths.gemini_state / "antigravity-cli" / "log",
+                self.paths.gemini_state / "antigravity-cli" / "brain",
+                self.paths.gemini_state / "antigravity-cli" / "scratch",
+                self.paths.pi_state / "agent" / "sessions",
+                self.paths.pi_web_data,
+                self.paths.gh_state,
+                self.paths.git_state,
+            ):
+                self._clear_dir_contents(state_subdir, removed)
+
+            ha_meta_dir = pathlib.Path(self.options.working_directory) / ".home-agent"
+            if ha_meta_dir.is_dir():
+                gen_agents = ha_meta_dir / "AGENTS.md"
+                if gen_agents.is_file():
+                    try:
+                        gen_agents.unlink(missing_ok=True)
+                        removed.append(str(gen_agents))
+                    except OSError as exc:
+                        LOG.warning("Could not remove %s during reset: %s", gen_agents, exc)
+                user_notes = ha_meta_dir / "AGENTS.user.md"
+                if user_notes.is_file():
+                    try:
+                        body = user_notes.read_text(encoding="utf-8", errors="replace")
+                        is_default = "Home Agent creates this file once and never overwrites it." in body and len(body.splitlines()) <= 6
+                        if purge_user_notes or is_default:
+                            user_notes.unlink(missing_ok=True)
+                            removed.append(str(user_notes))
+                    except OSError as exc:
+                        LOG.warning("Could not inspect/remove %s during reset: %s", user_notes, exc)
+
         default_preset = self.options.agy_permission_preset
-        try:
-            apply_agy_permission_preset(self.options, self.paths, default_preset)
-        except Exception as exc:
-            LOG.warning("Could not reset Antigravity settings.json during reset: %s", exc)
+        for step_name, fn in (
+            ("persistent links", lambda: setup_persistent_links(self.paths)),
+            ("antigravity config", lambda: configure_antigravity(self.options, self.paths)),
+            ("pi & pi-web config", lambda: configure_pi_and_web(self.options, self.paths)),
+            ("agent skills", lambda: sync_bundled_skills(self.paths)),
+            ("agent instructions", lambda: sync_agent_instructions(self.options, self.paths)),
+            ("permission preset", lambda: apply_agy_permission_preset(self.options, self.paths, default_preset)),
+        ):
+            try:
+                fn()
+            except Exception as exc:
+                LOG.warning("Could not re-provision %s during reset: %s", step_name, exc)
 
         with self.lock:
             self.agy_permission_preset = default_preset
             self.agy_remote_enabled = False
             self.agy_rc_proc = None
+            self._agy_welcome_seeding = False
+            self._agy_welcome_attempted = False
+            self.agy_stats = self._empty_agy_stats()
+            self.pi_web_stats = self._empty_pi_web_stats()
 
         return {
             "ok": bool(signout.get("ok", True)),
             "reset": True,
+            "full_purge": bool(full_purge),
+            "removed": removed,
             "error": str(signout.get("error") or ""),
             "status": self.status_snapshot(),
         }
@@ -1072,7 +1273,12 @@ class HomeAgentSupervisor:
                     return
 
                 if path == "/api/reset":
-                    result = supervisor.reset_onboarding()
+                    full_purge = bool(data.get("full_purge", data.get("purge_all", True)))
+                    purge_user_notes = bool(data.get("purge_user_notes", False))
+                    result = supervisor.reset_onboarding(
+                        full_purge=full_purge,
+                        purge_user_notes=purge_user_notes,
+                    )
                     self._send_json(200, result)
                     return
 
@@ -1141,18 +1347,20 @@ class HomeAgentSupervisor:
                 remote_enabled = self.agy_remote_enabled
             if remote_enabled:
                 if signed_in and not prev:
-                    LOG.info("Antigravity CLI authentication detected; starting Remote Control server")
-                    proc = self._ensure_agy_rc_proc()
-                    proc.tripped = False
-                    proc.fast_fails = 0
-                    proc.next_start_at = 0.0
+                    LOG.info("Antigravity CLI authentication detected; preparing Remote Control server")
+                    if not self._maybe_start_welcome_seed():
+                        proc = self._ensure_agy_rc_proc()
+                        proc.tripped = False
+                        proc.fast_fails = 0
+                        proc.next_start_at = 0.0
                 elif not signed_in and prev:
                     LOG.warning("Antigravity CLI credentials no longer valid; pausing Remote Control server")
                     if self.agy_rc_proc is not None:
                         self.agy_rc_proc.stop()
 
         if self.agy_remote_enabled and self.agy_signed_in:
-            self._ensure_agy_rc_proc().tick(now)
+            if not self._maybe_start_welcome_seed():
+                self._ensure_agy_rc_proc().tick(now)
 
         if self.agy_signed_in:
             self._maybe_probe_agy_stats(now)

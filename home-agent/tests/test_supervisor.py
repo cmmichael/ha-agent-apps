@@ -296,34 +296,130 @@ class TestSupervisor(unittest.TestCase):
         from unittest import mock
 
         with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            workdir = base / "homeassistant"
+            workdir.mkdir()
             paths = RuntimePaths(
-                home_dir=pathlib.Path(tmp) / "root",
-                data_dir=pathlib.Path(tmp) / "data",
-                run_dir=pathlib.Path(tmp) / "run",
+                home_dir=base / "root",
+                data_dir=base / "data",
+                run_dir=base / "run",
+                share_dir=ROOTFS / "usr/local/share/home-agent",
             )
             paths.state_dir.mkdir(parents=True, exist_ok=True)
             marker = paths.state_dir / "first-run-completed.json"
             marker.write_text('{"completed": true}\n', encoding="utf-8")
+            welcome_marker = paths.state_dir / "agy-welcome-seeded.json"
+            welcome_marker.write_text('{"status": "seeded", "conversation_id": "11111111-2222-3333-4444-555555555555"}\n', encoding="utf-8")
+            (paths.state_dir / "browser-tabs.json").write_text('{"tabs": []}\n', encoding="utf-8")
+            (paths.state_dir / "public-hygiene-denylist.txt").write_text("customterm\n", encoding="utf-8")
+            (paths.pi_state / "agent" / "sessions").mkdir(parents=True, exist_ok=True)
+            (paths.pi_state / "agent" / "auth.json").write_text('{"provider": "demo"}\n', encoding="utf-8")
+            (paths.pi_state / "agent" / "sessions" / "s1.jsonl").write_text("{}\n", encoding="utf-8")
+            paths.pi_web_data.mkdir(parents=True, exist_ok=True)
+            (paths.pi_web_data / "state.json").write_text("{}\n", encoding="utf-8")
+            paths.gh_state.mkdir(parents=True, exist_ok=True)
+            (paths.gh_state / "hosts.yml").write_text("github.com:\n", encoding="utf-8")
+            paths.git_state.mkdir(parents=True, exist_ok=True)
+            (paths.git_state / "config").write_text("[user]\n\tname = demo\n", encoding="utf-8")
 
-            sup = HomeAgentSupervisor(AppOptions(agy_permission_preset="request-review"), paths, pathlib.Path(tmp) / "nginx.conf")
+            # Custom user notes should be preserved unless purge_user_notes=True
+            meta_dir = workdir / ".home-agent"
+            meta_dir.mkdir(parents=True, exist_ok=True)
+            custom_notes = meta_dir / "AGENTS.user.md"
+            custom_notes.write_text("# House rules\n1. Keep porch lights on\n2. Quiet hours\n3. Rule\n4. Rule\n5. Rule\n6. Rule\n", encoding="utf-8")
+
+            sup = HomeAgentSupervisor(
+                AppOptions(working_directory=str(workdir), agy_permission_preset="request-review"),
+                paths,
+                base / "nginx.conf",
+            )
             sup.set_agy_permission_preset("turbo")
             self.assertEqual(sup.agy_permission_preset, "turbo")
             self.assertTrue((paths.state_dir / "agy-permission-preset.json").exists())
 
-            ok_proc = subprocess.CompletedProcess(args=["agy", "logout"], returncode=0, stdout="", stderr="")
+            seen_cmds: list[list[str]] = []
+
+            def fake_run(cmd: list[str], **_kwargs):
+                seen_cmds.append(list(cmd))
+                return subprocess.CompletedProcess(args=cmd, returncode=0, stdout="", stderr="")
+
             signed_out_auth = {"signed_in": False, "account": "", "auth_method": ""}
-            with mock.patch("supervisor.subprocess.run", return_value=ok_proc), mock.patch(
+            with mock.patch("supervisor.subprocess.run", side_effect=fake_run), mock.patch(
                 "supervisor.probe_agy_auth", return_value=signed_out_auth
             ):
-                res = sup.reset_onboarding()
+                res = sup.reset_onboarding(full_purge=True)
 
             self.assertTrue(res["ok"])
             self.assertTrue(res["reset"])
+            self.assertTrue(res["full_purge"])
+            self.assertIn(["agy", "conversations", "clean", "-y"], seen_cmds)
             self.assertFalse(marker.exists())
+            self.assertFalse(welcome_marker.exists())
             self.assertFalse((paths.state_dir / "agy-permission-preset.json").exists())
             self.assertFalse((paths.state_dir / "agy-remote-control.json").exists())
+            self.assertFalse((paths.state_dir / "browser-tabs.json").exists())
+            self.assertFalse((paths.state_dir / "public-hygiene-denylist.txt").exists())
+            self.assertFalse((paths.pi_state / "agent" / "auth.json").exists())
+            self.assertEqual(list((paths.pi_state / "agent" / "sessions").iterdir()), [])
+            self.assertEqual(list(paths.pi_web_data.iterdir()), [])
+            self.assertEqual(list(paths.gh_state.iterdir()), [])
+            self.assertEqual(list(paths.git_state.iterdir()), [])
+            self.assertIn("Keep porch lights on", custom_notes.read_text(encoding="utf-8"))
             self.assertEqual(res["status"]["harnesses"]["antigravity"]["permission_preset"], "request-review")
             self.assertFalse(res["status"]["harnesses"]["antigravity"]["remote_control_enabled"])
+
+    def test_sequential_welcome_seed_runs_before_rc_and_respects_opt_out(self) -> None:
+        import threading
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            paths = RuntimePaths(
+                home_dir=base / "root",
+                data_dir=base / "data",
+                run_dir=base / "run",
+            )
+            paths.state_dir.mkdir(parents=True, exist_ok=True)
+
+            # Opt-out skips seeding completely
+            sup_off = HomeAgentSupervisor(
+                AppOptions(working_directory=str(base), auto_seed_welcome=False),
+                paths,
+                base / "nginx.conf",
+            )
+            self.assertFalse(sup_off._maybe_start_welcome_seed())
+
+            # Enabled starts welcome seed sequentially before agy-remote-control
+            sup = HomeAgentSupervisor(
+                AppOptions(working_directory=str(base), auto_seed_welcome=True),
+                paths,
+                base / "nginx.conf",
+            )
+            sup.agy_remote_enabled = True
+            sup.agy_signed_in = True
+
+            started = threading.Event()
+            release = threading.Event()
+            rc_ticked = threading.Event()
+
+            def fake_seed() -> None:
+                started.set()
+                release.wait(timeout=5.0)
+
+            dummy_proc = mock.MagicMock()
+            dummy_proc.running = False
+            dummy_proc.tick.side_effect = lambda _now: rc_ticked.set()
+
+            with mock.patch.object(sup, "_run_welcome_seed_command", side_effect=fake_seed), mock.patch.object(
+                sup, "_ensure_agy_rc_proc", return_value=dummy_proc
+            ):
+                self.assertTrue(sup._maybe_start_welcome_seed())
+                self.assertTrue(started.wait(timeout=3.0))
+                self.assertEqual(sup.status_snapshot()["harnesses"]["antigravity"]["remote_control_state"], "seeding_welcome")
+                self.assertFalse(rc_ticked.is_set())
+                release.set()
+                self.assertTrue(rc_ticked.wait(timeout=3.0))
+                self.assertFalse(sup._agy_welcome_seeding)
 
 
 if __name__ == "__main__":

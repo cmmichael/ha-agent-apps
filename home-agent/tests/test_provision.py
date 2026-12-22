@@ -72,6 +72,7 @@ class TestProvision(unittest.TestCase):
             self.assertEqual(agy_cfg["userSettings"]["cliRemoteControlHostname"], "my-ha-box")
             agy_settings = read_json_safe(paths.gemini_state / "antigravity-cli/settings.json")
             self.assertEqual(agy_settings["$schema"], "https://antigravity.google/schemas/v1/settings.json")
+            self.assertEqual(agy_settings["sharedServer"], "attach")
             self.assertEqual(agy_settings["agentMode"], "")
             self.assertNotIn("defaultMode", agy_settings)
             self.assertEqual(agy_settings["model"], "Gemini 4 Neon")

@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""First-run diagnostic, onboarding state tracker, and AGY SessionStart hook for Home Agent.
+"""First-run diagnostic, onboarding state tracker, welcome seeder, and AGY SessionStart hook for Home Agent.
 
 Subcommands:
   ha-first-run diag [--json] [--section self|remote|hass|all]   Read-only self + Home Assistant diagnostic
   ha-first-run status [--json]                                  Check whether first-run onboarding completed
   ha-first-run complete [--notes "..."]                         Mark first-run onboarding complete
-  ha-first-run reset                                            Clear completion marker to re-run onboarding
+  ha-first-run seed-agy [--force] [--timeout SECONDS]           Seed an initial Antigravity welcome & audit thread
+  ha-first-run reset [--all]                                    Clear onboarding markers (or full app state with --all)
   ha-first-run --agy-session-start                              Antigravity SessionStart hook JSON adapter
 """
 
@@ -38,10 +39,12 @@ from config import AppOptions, load_options, read_json_safe, write_json_atomic  
 from provision import RuntimePaths, resolve_agy_permission_preset  # noqa: E402
 
 DEFAULT_MARKER_PATH = pathlib.Path("/data/state/first-run-completed.json")
+DEFAULT_WELCOME_MARKER_PATH = pathlib.Path("/data/state/agy-welcome-seeded.json")
 DEFAULT_STATUS_API_URL = "http://127.0.0.1:8098/api/status"
 DEFAULT_SUPERVISOR_URL = "http://supervisor"
 
 LOG_ERROR_RE = re.compile(r"\b(ERROR|WARNING)\s+\([^)]+\)\s+\[([^\]]+)\]")
+CONVERSATION_ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
 PERSONAL_ENTITY_PREFIXES = ("person.", "device_tracker.", "notify.mobile_app_")
 SENSITIVE_TRACKED_PATHS = (
     "secrets.yaml",
@@ -52,9 +55,27 @@ SENSITIVE_TRACKED_PATHS = (
 )
 
 
+def _data_dir() -> pathlib.Path:
+    raw = os.environ.get("HOME_AGENT_DATA_DIR", "").strip()
+    return pathlib.Path(raw) if raw else pathlib.Path("/data")
+
+
 def marker_path() -> pathlib.Path:
     raw = os.environ.get("HOME_AGENT_FIRST_RUN_MARKER", "").strip()
-    return pathlib.Path(raw) if raw else DEFAULT_MARKER_PATH
+    if raw:
+        return pathlib.Path(raw)
+    if os.environ.get("HOME_AGENT_DATA_DIR", "").strip():
+        return _data_dir() / "state" / "first-run-completed.json"
+    return DEFAULT_MARKER_PATH
+
+
+def welcome_marker_path() -> pathlib.Path:
+    raw = os.environ.get("HOME_AGENT_WELCOME_MARKER", "").strip()
+    if raw:
+        return pathlib.Path(raw)
+    if os.environ.get("HOME_AGENT_DATA_DIR", "").strip():
+        return _data_dir() / "state" / "agy-welcome-seeded.json"
+    return DEFAULT_WELCOME_MARKER_PATH
 
 
 def _http_get_json(url: str, *, token: str = "", timeout: float = 5.0) -> Any:
@@ -753,12 +774,67 @@ def build_suggestions(self_diag: dict[str, Any], hass_diag: dict[str, Any], remo
     return suggestions
 
 
+def _read_app_version() -> str:
+    ver_file = pathlib.Path("/etc/home-agent-version")
+    if ver_file.is_file():
+        return ver_file.read_text(encoding="utf-8", errors="replace").strip() or "dev"
+    return "dev"
+
+
+def _load_runtime_options() -> AppOptions:
+    raw_opts_path = os.environ.get("HOME_AGENT_OPTIONS_PATH", "").strip()
+    return load_options(pathlib.Path(raw_opts_path)) if raw_opts_path else load_options()
+
+
+def _count_saved_agy_conversations() -> int | None:
+    """Count existing saved Antigravity conversations without starting a server."""
+    rc, out = _run_quick(["agy", "conversations", "list", "--limit", "0"], timeout=10.0)
+    if rc != 0:
+        return None
+    if "no saved conversations found" in out.lower():
+        return 0
+    count = sum(1 for line in out.splitlines() if CONVERSATION_ID_RE.match(line.strip()))
+    return count
+
+
+def build_welcome_prompt(report: dict[str, Any]) -> str:
+    """Build a self-contained initial welcome + audit prompt that needs zero tool approvals."""
+    compact_json = json.dumps(report, separators=(",", ":"), sort_keys=True)
+    return (
+        "Welcome to Home Agent — initial Home Assistant diagnostic audit\n\n"
+        "You are greeting the user for the first time in Home Agent. Using ONLY the pre-collected, "
+        "read-only diagnostic JSON snapshot below, write a concise, friendly welcome message and "
+        "initial Home Assistant audit. Do NOT call any tools, run commands, or edit files during this "
+        "initial welcome turn.\n\n"
+        "Include:\n"
+        "1. A brief welcome confirming Home Agent is live (version, active remote harness, permission preset, and tooling).\n"
+        "2. A clean Home Assistant health summary (Core/OS/Supervisor versions, active resolution issues and backup context, "
+        "Core error log sources, entity and app counts — no raw PII).\n"
+        "3. 3-5 concrete, prioritized next steps grounded in the snapshot (honoring any Git secret-tracking caveat before "
+        "recommending ha-git-guard).\n"
+        "4. Ask what they would like to tackle first, offer to record house rules in "
+        "`/homeassistant/.home-agent/AGENTS.user.md`, and let them know they can ask to mark onboarding complete "
+        "(`ha-first-run complete`) anytime.\n\n"
+        "Read-only diagnostic snapshot:\n"
+        f"```json\n{compact_json}\n```\n"
+    )
+
+
 def run_agy_session_start() -> int:
-    """Antigravity SessionStart hook: inject one-time first-run reminder until completed."""
+    """Antigravity SessionStart hook: inject one-time first-run reminder until completed or seeded."""
     try:
+        if os.environ.get("HOME_AGENT_SEEDING_WELCOME") == "1":
+            print("{}")
+            return 0
         if marker_path().is_file():
             print("{}")
             return 0
+        wpath = welcome_marker_path()
+        if wpath.is_file():
+            wdata = read_json_safe(wpath, default={})
+            if isinstance(wdata, dict) and wdata.get("status") == "seeded":
+                print("{}")
+                return 0
         msg = (
             "First-run onboarding has not been completed on this Home Agent instance yet "
             f"({marker_path()} is absent). Answer the user's actual request first, then load and "
@@ -773,18 +849,13 @@ def run_agy_session_start() -> int:
         return 0
 
 
-def cmd_diag(args: argparse.Namespace) -> int:
-    raw_opts_path = os.environ.get("HOME_AGENT_OPTIONS_PATH", "").strip()
-    opts = load_options(pathlib.Path(raw_opts_path)) if raw_opts_path else load_options()
-    raw_data_dir = os.environ.get("HOME_AGENT_DATA_DIR", "").strip()
-    data_dir = pathlib.Path(raw_data_dir) if raw_data_dir else pathlib.Path("/data")
-
-    self_diag = collect_self_diag(opts, data_dir=data_dir) if args.section in ("all", "self", "remote") else {}
-    hass_diag = collect_hass_diag(opts) if args.section in ("all", "hass", "remote") else {}
-    remote = build_remote_setup_summary(self_diag, hass_diag) if args.section in ("all", "remote") else {}
-    suggestions = build_suggestions(self_diag, hass_diag, remote) if args.section == "all" else []
-
-    report = {
+def _collect_full_report(opts: AppOptions, *, section: str = "all") -> dict[str, Any]:
+    data_dir = _data_dir()
+    self_diag = collect_self_diag(opts, data_dir=data_dir) if section in ("all", "self", "remote") else {}
+    hass_diag = collect_hass_diag(opts) if section in ("all", "hass", "remote") else {}
+    remote = build_remote_setup_summary(self_diag, hass_diag) if section in ("all", "remote") else {}
+    suggestions = build_suggestions(self_diag, hass_diag, remote) if section == "all" else []
+    return {
         "generated_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
         "first_run_completed": marker_path().is_file(),
         "self": self_diag,
@@ -792,17 +863,113 @@ def cmd_diag(args: argparse.Namespace) -> int:
         "home_assistant": hass_diag,
         "suggestions": suggestions,
     }
+
+
+def cmd_diag(args: argparse.Namespace) -> int:
+    opts = _load_runtime_options()
+    report = _collect_full_report(opts, section=args.section)
     print(json.dumps(report, indent=2))
+    return 0
+
+
+def cmd_seed_agy(args: argparse.Namespace) -> int:
+    """Seed an initial welcome & first-run audit conversation in Antigravity (one-time, read-only)."""
+    mpath = marker_path()
+    wpath = welcome_marker_path()
+
+    if not args.force:
+        if mpath.is_file():
+            print(json.dumps({"seeded": False, "skipped": "already_completed"}))
+            return 0
+        if wpath.is_file():
+            existing = read_json_safe(wpath, default={})
+            print(json.dumps({"seeded": False, "skipped": "already_seeded", "details": existing}))
+            return 0
+        conv_count = _count_saved_agy_conversations()
+        if conv_count is not None and conv_count > 0:
+            payload = {
+                "status": "skipped",
+                "reason": "existing_conversations",
+                "existing_count": conv_count,
+                "checked_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+            }
+            write_json_atomic(wpath, payload, mode=0o644)
+            print(json.dumps({"seeded": False, "skipped": "existing_conversations", "existing_count": conv_count}))
+            return 0
+
+    opts = _load_runtime_options()
+    report = _collect_full_report(opts, section="all")
+    prompt = build_welcome_prompt(report)
+
+    timeout_s = max(15, int(args.timeout))
+    cmd = [
+        "agy",
+        "-p",
+        prompt,
+        "--output-format",
+        "json",
+        "--print-timeout",
+        f"{timeout_s}s",
+    ]
+    env = os.environ.copy()
+    env["HOME_AGENT_SEEDING_WELCOME"] = "1"
+    cwd = opts.working_directory if pathlib.Path(opts.working_directory).is_dir() else None
+
+    try:
+        res = subprocess.run(
+            cmd,
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=timeout_s + 20,
+            check=False,
+        )
+    except Exception as exc:
+        print(json.dumps({"seeded": False, "error": str(exc)}))
+        return 1
+
+    if res.returncode != 0:
+        err_text = (res.stderr or res.stdout or "").strip()[:300]
+        print(json.dumps({"seeded": False, "returncode": res.returncode, "error": err_text}))
+        return 1
+
+    conv_id = ""
+    raw_out = (res.stdout or "").strip()
+    if raw_out:
+        for line in reversed(raw_out.splitlines()):
+            line = line.strip()
+            if line.startswith("{") and line.endswith("}"):
+                try:
+                    parsed = json.loads(line)
+                    if isinstance(parsed, dict) and parsed.get("conversation_id"):
+                        conv_id = str(parsed["conversation_id"]).strip()
+                        break
+                except json.JSONDecodeError:
+                    continue
+
+    payload = {
+        "status": "seeded",
+        "conversation_id": conv_id,
+        "seeded_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+        "app_version": _read_app_version(),
+    }
+    write_json_atomic(wpath, payload, mode=0o644)
+    print(json.dumps({"seeded": True, "marker_path": str(wpath), **payload}, indent=2))
     return 0
 
 
 def cmd_status(args: argparse.Namespace) -> int:
     mpath = marker_path()
+    wpath = welcome_marker_path()
     data = read_json_safe(mpath, default={}) if mpath.is_file() else {}
+    wdata = read_json_safe(wpath, default={}) if wpath.is_file() else {}
     out = {
         "completed": mpath.is_file(),
         "marker_path": str(mpath),
         "details": data if isinstance(data, dict) else {},
+        "welcome_seeded": isinstance(wdata, dict) and wdata.get("status") == "seeded",
+        "welcome_details": wdata if isinstance(wdata, dict) else {},
     }
     print(json.dumps(out, indent=2) if args.json else json.dumps(out))
     return 0
@@ -810,11 +977,9 @@ def cmd_status(args: argparse.Namespace) -> int:
 
 def cmd_complete(args: argparse.Namespace) -> int:
     mpath = marker_path()
-    ver_file = pathlib.Path("/etc/home-agent-version")
-    app_ver = ver_file.read_text(encoding="utf-8", errors="replace").strip() if ver_file.is_file() else "dev"
     payload = {
         "completed_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
-        "app_version": app_ver,
+        "app_version": _read_app_version(),
         "notes": args.notes or "",
     }
     write_json_atomic(mpath, payload, mode=0o644)
@@ -822,10 +987,46 @@ def cmd_complete(args: argparse.Namespace) -> int:
     return 0
 
 
-def cmd_reset(_args: argparse.Namespace) -> int:
+def cmd_reset(args: argparse.Namespace) -> int:
     mpath = marker_path()
+    wpath = welcome_marker_path()
+
+    if args.all:
+        api_url = (os.environ.get("HOME_AGENT_STATUS_API_URL") or DEFAULT_STATUS_API_URL).strip()
+        reset_url = api_url.rsplit("/api/status", 1)[0] + "/api/reset" if "/api/status" in api_url else "http://127.0.0.1:8098/api/reset"
+        try:
+            body = json.dumps({"full_purge": True}).encode("utf-8")
+            req = urllib.request.Request(
+                reset_url,
+                data=body,
+                headers={"Content-Type": "application/json", "Accept": "application/json"},
+                method="POST",
+            )
+            with urllib.request.urlopen(req, timeout=30.0) as resp:
+                print(resp.read().decode("utf-8"))
+                return 0
+        except Exception:
+            pass
+
+    deleted_conv = ""
+    if wpath.is_file():
+        wdata = read_json_safe(wpath, default={})
+        conv_id = str(wdata.get("conversation_id") or "").strip() if isinstance(wdata, dict) else ""
+        if conv_id and CONVERSATION_ID_RE.match(conv_id):
+            rc, _ = _run_quick(["agy", "conversations", "clean", "-y", conv_id], timeout=10.0)
+            if rc == 0:
+                deleted_conv = conv_id
+
     mpath.unlink(missing_ok=True)
-    print(json.dumps({"completed": False, "marker_path": str(mpath)}))
+    wpath.unlink(missing_ok=True)
+    print(
+        json.dumps({
+            "completed": False,
+            "marker_path": str(mpath),
+            "welcome_marker_path": str(wpath),
+            "deleted_welcome_conversation": deleted_conv,
+        })
+    )
     return 0
 
 
@@ -854,7 +1055,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_done.add_argument("--notes", default="", help="Optional summary note")
     p_done.set_defaults(func=cmd_complete)
 
-    p_rst = sub.add_parser("reset", help="Reset first-run completion state")
+    p_seed = sub.add_parser("seed-agy", help="Seed an initial Antigravity welcome & audit conversation")
+    p_seed.add_argument("--force", action="store_true", help="Seed even if onboarding markers or conversations exist")
+    p_seed.add_argument("--timeout", type=int, default=90, help="Timeout in seconds for agy print turn (default: 90)")
+    p_seed.set_defaults(func=cmd_seed_agy)
+
+    p_rst = sub.add_parser("reset", help="Reset onboarding markers (and optionally purge all app state)")
+    p_rst.add_argument("--all", action="store_true", help="Factory-reset onboarding, conversations, and all Home Agent state")
     p_rst.set_defaults(func=cmd_reset)
 
     return parser

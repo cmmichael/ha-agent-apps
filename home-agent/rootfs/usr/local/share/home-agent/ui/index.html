@@ -1332,7 +1332,7 @@
       </nav>
 
       <div class="actions">
-        <button class="icon-btn reset-btn" id="btn-reset-all" type="button" title="Reset onboarding &amp; sign-in state">
+        <button class="icon-btn reset-btn" id="btn-reset-all" type="button" title="Reset onboarding, conversations &amp; all Home Agent state">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
             <path d="M3 3v5h5"/>
@@ -1404,7 +1404,7 @@
               </div>
 
               <div class="reset-notice" id="agy-reset-notice">
-                Onboarding reset — signed out and cleared setup markers so you can walk through first-time setup again.
+                Reset complete — signed out and cleared onboarding conversations, auth, and Home Agent state so you can start completely fresh.
               </div>
 
               <div class="setup-drawer" id="agy-setup-drawer">
@@ -2032,7 +2032,12 @@
         const isRunning = signedIn && agy.remote_control_state === "running";
         let agyLevel = "";
         if (isRunning) agyLevel = "ok";
-        else if (agy.remote_control_state === "awaiting_login" || agy.remote_control_state === "restarting" || signedIn) agyLevel = "warn";
+        else if (
+          agy.remote_control_state === "awaiting_login" ||
+          agy.remote_control_state === "seeding_welcome" ||
+          agy.remote_control_state === "restarting" ||
+          signedIn
+        ) agyLevel = "warn";
         else if (agy.remote_control_state === "failed") agyLevel = "err";
         setDot("dot-agy", agyLevel);
         setDot("agy-card-dot", agyLevel);
@@ -2052,6 +2057,9 @@
           if (isRunning) {
             pill.className = "status-badge ok";
             pillText.textContent = "Connected & Live";
+          } else if (agy.remote_control_state === "seeding_welcome") {
+            pill.className = "status-badge warn";
+            pillText.textContent = "Preparing welcome audit…";
           } else if (agy.remote_control_state === "failed") {
             pill.className = "status-badge err";
             pillText.textContent = "Remote Control failed";
@@ -2073,7 +2081,9 @@
           const activeConvs = agy.stats?.conversations_active;
           document.getElementById("connected-emblem").classList.toggle(
             "busy",
-            (typeof activeTurns === "number" && activeTurns > 0) || (typeof activeConvs === "number" && activeConvs > 0)
+            agy.remote_control_state === "seeding_welcome" ||
+              (typeof activeTurns === "number" && activeTurns > 0) ||
+              (typeof activeConvs === "number" && activeConvs > 0)
           );
 
           btnOpenWeb.style.display = isRunning ? "inline-flex" : "none";

@@ -183,6 +183,7 @@ def apply_agy_permission_preset(options: AppOptions, paths: RuntimePaths, preset
     if not isinstance(settings, dict):
         settings = {}
     settings.setdefault("$schema", "https://antigravity.google/schemas/v1/settings.json")
+    settings.setdefault("sharedServer", "attach")
     settings.pop("defaultMode", None)
 
     if preset == "turbo":
