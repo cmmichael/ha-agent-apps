@@ -10,7 +10,18 @@ import unittest
 LIB_DIR = pathlib.Path(__file__).resolve().parents[1] / "rootfs/usr/local/lib/home-agent"
 sys.path.insert(0, str(LIB_DIR))
 
-from config import load_options, read_json_safe, write_json_atomic  # noqa: E402
+from unittest import mock  # noqa: E402
+
+import config as config_mod  # noqa: E402
+from config import (  # noqa: E402
+    AppOptions,
+    load_options,
+    options_to_dict,
+    parse_options,
+    read_json_safe,
+    save_options,
+    write_json_atomic,
+)
 
 
 class TestConfig(unittest.TestCase):
@@ -58,6 +69,42 @@ class TestConfig(unittest.TestCase):
             write_json_atomic(target, {"a": 1, "b": ["x"]}, mode=0o600)
             self.assertEqual(read_json_safe(target), {"a": 1, "b": ["x"]})
             self.assertEqual(target.stat().st_mode & 0o777, 0o600)
+
+    def test_parse_options_preserves_and_clears_secret_and_redacts_api_dict(self) -> None:
+        base = AppOptions(gemini_api_key="AIzaExistingKey", terminal_theme="dark")
+        # Updating an unrelated field with empty gemini_api_key preserves existing stored key
+        updated = parse_options({"terminal_theme": "light", "gemini_api_key": ""}, base=base)
+        self.assertEqual(updated.terminal_theme, "light")
+        self.assertEqual(updated.gemini_api_key, "AIzaExistingKey")
+
+        redacted = options_to_dict(updated, include_secrets=False)
+        self.assertNotIn("gemini_api_key", redacted)
+        self.assertTrue(redacted["gemini_api_key_set"])
+
+        # Explicit clear_gemini_api_key removes stored key
+        cleared = parse_options({"clear_gemini_api_key": True}, base=updated)
+        self.assertEqual(cleared.gemini_api_key, "")
+        self.assertFalse(options_to_dict(cleared, include_secrets=False)["gemini_api_key_set"])
+
+    def test_legacy_options_migrates_once_to_settings_json(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            settings_path = root / "state" / "settings.json"
+            legacy_path = root / "options.json"
+            write_json_atomic(legacy_path, {"terminal_theme": "light", "agy_remote_name": "migrated-ha"})
+
+            with mock.patch.object(config_mod, "DEFAULT_SETTINGS_PATH", settings_path):
+                opts = load_options(legacy_path=legacy_path)
+                self.assertEqual(opts.terminal_theme, "light")
+                self.assertEqual(opts.agy_remote_name, "migrated-ha")
+                self.assertTrue(settings_path.is_file())
+                self.assertEqual(settings_path.stat().st_mode & 0o777, 0o600)
+
+                # Subsequent edits to settings.json take precedence over legacy options.json
+                save_options(AppOptions(terminal_theme="dark", agy_remote_name="web-ui-ha"), settings_path)
+                reloaded = load_options(legacy_path=legacy_path)
+                self.assertEqual(reloaded.terminal_theme, "dark")
+                self.assertEqual(reloaded.agy_remote_name, "web-ui-ha")
 
 
 if __name__ == "__main__":

@@ -222,6 +222,8 @@ def apply_agy_permission_preset(options: AppOptions, paths: RuntimePaths, preset
 
     if options.agy_default_model:
         settings["model"] = options.agy_default_model
+    else:
+        settings.pop("model", None)
     write_json_atomic(settings_path, settings, mode=0o600)
     return settings
 
@@ -530,6 +532,13 @@ http {{
 
         location ^~ /api/agy/ {{
             proxy_pass http://127.0.0.1:8098/api/agy/;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            add_header Cache-Control "no-store";
+        }}
+
+        location = /api/settings {{
+            proxy_pass http://127.0.0.1:8098/api/settings;
             proxy_http_version 1.1;
             proxy_set_header Host $http_host;
             add_header Cache-Control "no-store";

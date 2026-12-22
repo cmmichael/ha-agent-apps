@@ -23,7 +23,10 @@ from config import (
     DEFAULT_AGY_PERMISSION_PRESET,
     VALID_AGY_PERMISSION_PRESETS,
     AppOptions,
+    options_to_dict,
+    parse_options,
     read_json_safe,
+    save_options,
     write_json_atomic,
 )
 from provision import (
@@ -32,10 +35,13 @@ from provision import (
     apply_agy_permission_preset,
     configure_antigravity,
     configure_pi_and_web,
+    install_extra_npm_packages,
+    render_nginx_config,
     resolve_agy_permission_preset,
     setup_persistent_links,
     sync_agent_instructions,
     sync_bundled_skills,
+    write_runtime_env,
 )
 
 LOG = logging.getLogger("home-agent.supervisor")
@@ -519,7 +525,9 @@ class HomeAgentSupervisor:
         self.stop_event = threading.Event()
         self.lock = threading.Lock()
         self._reset_lock = threading.Lock()
+        self._settings_lock = threading.Lock()
         self._resetting = False
+        self._settings_file = paths.state_dir / "settings.json"
 
         self.hostname = options.agy_remote_name or socket.gethostname()
         self.app_version = self._read_app_version()
@@ -1377,6 +1385,218 @@ class HomeAgentSupervisor:
                 "status": self.status_snapshot(),
             }
 
+    def get_settings(self) -> dict[str, Any]:
+        """Return current Web UI settings with secrets redacted."""
+        with self.lock:
+            return options_to_dict(self.options, include_secrets=False)
+
+    def update_settings(
+        self,
+        payload: dict[str, Any],
+        *,
+        reset_defaults: bool = False,
+    ) -> dict[str, Any]:
+        """Validate, persist, and live-apply Home Agent settings from the Web UI."""
+        with self._settings_lock:
+            with self.lock:
+                prev = self.options
+
+            if reset_defaults:
+                new_opts = AppOptions()
+            else:
+                new_opts = parse_options(payload, base=prev)
+
+            save_options(new_opts, self._settings_file)
+
+            with self.lock:
+                self.options = new_opts
+                self.hostname = new_opts.agy_remote_name or socket.gethostname()
+                self.base_env = self._build_env()
+                self.browser_last_check = 0.0
+                self.browser_status["source"] = "override" if new_opts.browser_cdp_host else "supervisor"
+                self.browser_status["playwright_mcp_enabled"] = new_opts.enable_playwright_mcp
+
+            logging.getLogger().setLevel(logging.DEBUG if new_opts.debug_logging else logging.INFO)
+
+            # Re-provision all config files cleanly
+            for step_name, fn in (
+                ("agent instructions", lambda: sync_agent_instructions(new_opts, self.paths)),
+                ("antigravity config", lambda: configure_antigravity(new_opts, self.paths)),
+                ("pi & pi-web config", lambda: configure_pi_and_web(new_opts, self.paths)),
+                ("runtime environment", lambda: write_runtime_env(new_opts, self.paths)),
+                ("nginx ingress config", lambda: render_nginx_config(new_opts, self.paths)),
+            ):
+                try:
+                    fn()
+                except Exception as exc:
+                    LOG.warning("Could not re-provision %s after settings update: %s", step_name, exc)
+
+            # Reload nginx if Ingress routing changed
+            nginx_changed = (
+                prev.default_ui != new_opts.default_ui
+                or prev.enable_pi_web != new_opts.enable_pi_web
+                or prev.enable_agy_hub != new_opts.enable_agy_hub
+            )
+            if nginx_changed and self.nginx_conf.is_file():
+                try:
+                    subprocess.run(
+                        ["nginx", "-s", "reload", "-c", str(self.nginx_conf)],
+                        capture_output=True,
+                        text=True,
+                        timeout=5.0,
+                        check=False,
+                    )
+                except Exception as exc:
+                    LOG.debug("nginx reload skipped: %s", exc)
+
+            # Apply PI WEB daemon changes
+            pi_changed = (
+                prev.enable_pi_web != new_opts.enable_pi_web
+                or prev.pi_web_allowed_hosts != new_opts.pi_web_allowed_hosts
+                or prev.working_directory != new_opts.working_directory
+                or prev.gemini_api_key != new_opts.gemini_api_key
+                or prev.enable_ha_mcp != new_opts.enable_ha_mcp
+                or prev.enable_playwright_mcp != new_opts.enable_playwright_mcp
+            )
+            if pi_changed:
+                old_pi_procs: list[ManagedProcess] = []
+                with self.lock:
+                    old_pi_procs = [s for s in self.services if s.name in {"pi-web-server", "pi-web-sessiond"}]
+                    self.services = [s for s in self.services if s.name not in {"pi-web-server", "pi-web-sessiond"}]
+                    self.pi_web_stats = self._empty_pi_web_stats()
+                    self.pi_web_last_stats_check = 0.0
+                for proc in old_pi_procs:
+                    proc.stop(grace_s=4.0)
+                if new_opts.enable_pi_web and old_pi_procs:
+                    with self.lock:
+                        new_sessiond = ManagedProcess(
+                            "pi-web-sessiond",
+                            ["pi-web-sessiond"],
+                            cwd=new_opts.working_directory,
+                            env=self.base_env,
+                        )
+                        new_server = ManagedProcess(
+                            "pi-web-server",
+                            ["pi-web-server"],
+                            cwd=new_opts.working_directory,
+                            env=self.base_env,
+                        )
+                        self.services.insert(0, new_server)
+                        self.services.insert(0, new_sessiond)
+                    new_sessiond.start()
+                    if new_sessiond.running:
+                        time.sleep(0.3)
+                    new_server.start()
+                elif new_opts.enable_pi_web and self.ttyd_proc is not None:
+                    # PI WEB was previously disabled while supervisor was running: start it now
+                    with self.lock:
+                        new_sessiond = ManagedProcess(
+                            "pi-web-sessiond",
+                            ["pi-web-sessiond"],
+                            cwd=new_opts.working_directory,
+                            env=self.base_env,
+                        )
+                        new_server = ManagedProcess(
+                            "pi-web-server",
+                            ["pi-web-server"],
+                            cwd=new_opts.working_directory,
+                            env=self.base_env,
+                        )
+                        self.services.insert(0, new_server)
+                        self.services.insert(0, new_sessiond)
+                    new_sessiond.start()
+                    if new_sessiond.running:
+                        time.sleep(0.3)
+                    new_server.start()
+
+            # Apply terminal (ttyd) changes if ttyd is active
+            ttyd_changed = (
+                prev.terminal_font_size != new_opts.terminal_font_size
+                or prev.terminal_theme != new_opts.terminal_theme
+                or prev.terminal_persistence != new_opts.terminal_persistence
+                or prev.working_directory != new_opts.working_directory
+                or prev.gemini_api_key != new_opts.gemini_api_key
+            )
+            if ttyd_changed and self.ttyd_proc is not None and self.ttyd_proc.running:
+                old_ttyd = self.ttyd_proc
+                new_ttyd = ManagedProcess(
+                    "ttyd",
+                    self._ttyd_cmd(),
+                    cwd=new_opts.working_directory,
+                    env=self.base_env,
+                    max_fast_fails=None,
+                )
+                with self.lock:
+                    self.services = [new_ttyd if s is old_ttyd else s for s in self.services]
+                    self.ttyd_proc = new_ttyd
+                old_ttyd.stop(grace_s=3.0)
+                new_ttyd.start()
+
+            # Apply Antigravity Remote Control changes if currently live
+            agy_changed = (
+                prev.agy_remote_name != new_opts.agy_remote_name
+                or prev.agy_default_mode != new_opts.agy_default_mode
+                or prev.agy_default_model != new_opts.agy_default_model
+                or prev.working_directory != new_opts.working_directory
+                or prev.gemini_api_key != new_opts.gemini_api_key
+                or prev.enable_ha_mcp != new_opts.enable_ha_mcp
+                or prev.enable_playwright_mcp != new_opts.enable_playwright_mcp
+            )
+            if agy_changed:
+                old_rc: ManagedProcess | None = None
+                restart_rc = False
+                with self.lock:
+                    if self.agy_rc_proc is not None:
+                        old_rc = self.agy_rc_proc
+                        self.agy_rc_proc = None
+                        restart_rc = self.agy_remote_enabled and self.agy_signed_in and not self._resetting
+                if old_rc is not None:
+                    old_rc.stop(grace_s=4.0)
+                if restart_rc:
+                    now = time.monotonic()
+                    with self.lock:
+                        if not self._resetting and not self._agy_welcome_seeding:
+                            proc = self._ensure_agy_rc_proc()
+                            proc.tripped = False
+                            proc.fast_fails = 0
+                            proc.next_start_at = 0.0
+                            proc.tick(now)
+
+            # Apply Antigravity Local Hub toggle
+            if prev.enable_agy_hub != new_opts.enable_agy_hub:
+                old_hub: ManagedProcess | None = None
+                with self.lock:
+                    old_hub = self.agy_hub_proc
+                    if not new_opts.enable_agy_hub:
+                        self.agy_hub_proc = None
+                        self.agy_hub_ready = False
+                        self._agy_hub_token = ""
+                    elif self.agy_hub_proc is None:
+                        self.agy_hub_proc = ManagedProcess(
+                            "agy-hub",
+                            ["agy", "--hub", "--hub-port", "4400"],
+                            cwd=new_opts.working_directory,
+                            env=self.base_env,
+                            on_line=self._on_agy_hub_line,
+                        )
+                if not new_opts.enable_agy_hub and old_hub is not None:
+                    old_hub.stop(grace_s=4.0)
+
+            # Install newly added extra npm packages asynchronously
+            added_pkgs = tuple(p for p in new_opts.extra_npm_packages if p not in set(prev.extra_npm_packages))
+            if added_pkgs:
+                threading.Thread(
+                    target=lambda: install_extra_npm_packages(new_opts, self.paths),
+                    name="extra-npm-install",
+                    daemon=True,
+                ).start()
+
+            return {
+                "ok": True,
+                "settings": self.get_settings(),
+                "status": self.status_snapshot(),
+            }
+
     def _start_status_api(self) -> None:
         supervisor = self
 
@@ -1407,6 +1627,10 @@ class HomeAgentSupervisor:
                     self._send_json(200, supervisor.status_snapshot())
                     return
 
+                if path == "/api/settings":
+                    self._send_json(200, {"ok": True, "settings": supervisor.get_settings()})
+                    return
+
                 if path == "/api/hub-redirect":
                     location = supervisor.hub_redirect_location()
                     if not location:
@@ -1426,13 +1650,19 @@ class HomeAgentSupervisor:
             def do_POST(self) -> None:  # noqa: N802
                 path = self.path.split("?", 1)[0]
                 clen = int(self.headers.get("Content-Length", "0") or "0")
-                raw = self.rfile.read(min(clen, 16384)) if clen > 0 else b""
+                raw = self.rfile.read(min(clen, 32768)) if clen > 0 else b""
                 try:
                     data = json.loads(raw.decode("utf-8")) if raw else {}
                     if not isinstance(data, dict):
                         data = {}
                 except Exception:
                     data = {}
+
+                if path == "/api/settings":
+                    reset_defaults = bool(data.get("reset_defaults", False))
+                    result = supervisor.update_settings(data, reset_defaults=reset_defaults)
+                    self._send_json(200, result)
+                    return
 
                 if path == "/api/agy/setup":
                     force_login = bool(data.get("force_login", False))

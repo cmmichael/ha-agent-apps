@@ -198,7 +198,7 @@ def resolve_browser_endpoint(
         if start_on_demand:
             raise BrowserDiscoveryError(
                 f"Configured browser CDP endpoint http://{host}:{port} did not answer /json/version. "
-                "Start the external Playwright Browser container or update `browser_cdp_host` in Home Agent Configuration."
+                "Start the external Playwright Browser container or update `browser_cdp_host` in Home Agent Settings."
             )
         return BrowserEndpoint(host=host, port=port, slug=None, source="override", state="unreachable")
 
@@ -215,7 +215,7 @@ def resolve_browser_endpoint(
         if start_on_demand:
             raise BrowserDiscoveryError(
                 f"Could not query Home Assistant Supervisor ({sup_url}/addons) to discover Playwright Browser: {exc}. "
-                "Install the 'Playwright Browser' App or set `browser_cdp_host` in Home Agent Configuration."
+                "Install the 'Playwright Browser' App or set `browser_cdp_host` in Home Agent Settings."
             ) from exc
         return BrowserEndpoint(host="", port=DEFAULT_CDP_PORT, slug=None, source="supervisor", state="unreachable")
 
@@ -224,7 +224,7 @@ def resolve_browser_endpoint(
             raise BrowserDiscoveryError(
                 "No Playwright Browser App was found in Home Assistant Supervisor (expected an installed App whose "
                 "slug contains 'playwright-browser'). Install the 'Playwright Browser' App from HA Agent Apps "
-                "(Settings -> Apps -> Install app) or set `browser_cdp_host` in Home Agent Configuration."
+                "(Settings -> Apps -> Install app) or set `browser_cdp_host` in Home Agent Settings."
             )
         return BrowserEndpoint(host="", port=DEFAULT_CDP_PORT, slug=None, source="supervisor", state="not_installed")
 

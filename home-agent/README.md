@@ -25,8 +25,8 @@ Run **Google Antigravity (`agy`)** and **Pi Coding Agent (`pi` + `PI WEB`)** ins
    - **Auto update**
    - **Show in sidebar**
 3. Click **Start**, then open **Home Agent** from the sidebar:
-   - **Antigravity (Primary — one click):** Click **Sign in & Start Antigravity**. An embedded sticky `tmux` terminal opens automatically running `agy login --no-browser`; once sign-in finishes, Home Agent starts `agy --remote-control server run` and moves the terminal to the background automatically.
-   - **PI WEB (Secondary):** Switch to the **PI WEB** tab, add `/homeassistant`, and start a session (configure `gemini_api_key` in App Configuration or run `pi` → `/login` in **Terminal**).
+   - **Antigravity (Primary — one click):** Click **Sign in to Antigravity**. An embedded sticky `tmux` terminal opens automatically running `agy login --no-browser`; once sign-in finishes, Home Agent starts `agy --remote-control server run` and moves the terminal to the background automatically.
+   - **PI WEB (Secondary):** Switch to the **PI WEB** tab, add `/homeassistant`, and start a session (configure `Gemini API key` in the Web UI **Settings** panel or run `pi` → `/login` in **Terminal**).
 
 ## Included Tools
 

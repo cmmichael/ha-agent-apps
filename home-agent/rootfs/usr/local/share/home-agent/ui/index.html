@@ -1246,8 +1246,10 @@
     @media (max-width: 680px) {
       .topbar { padding: 0 10px; gap: 6px; }
       .brand-name, .host-tag, .hide-mobile { display: none; }
-      .icon-btn.reset-btn .reset-label-idle { display: none; }
-      .icon-btn.reset-btn:not(.confirming) { width: 30px; padding: 0; justify-content: center; }
+      .icon-btn.reset-btn .reset-label-idle,
+      .icon-btn.settings-btn .settings-label { display: none; }
+      .icon-btn.reset-btn:not(.confirming),
+      .icon-btn.settings-btn { width: 30px; padding: 0; justify-content: center; }
       .tab { padding: 5px 8px; font-size: 12px; gap: 5px; }
       .agy-panel { padding: 18px 12px 24px; }
       .hero-body { padding: 34px 20px 28px; }
@@ -1274,6 +1276,15 @@
       .user-email { max-width: 220px; }
       .user-chip .meta-sep { display: none; }
       .user-chip .meta-muted { flex-basis: 100%; padding-left: 30px; margin-top: -3px; }
+      .settings-grid { grid-template-columns: 1fr; }
+      .settings-foot { flex-direction: column; align-items: stretch; gap: 10px; }
+      .settings-foot-right { justify-content: flex-end; }
+    }
+
+    .icon-btn.settings-btn svg {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
     }
 
     .modal-backdrop {
@@ -1314,14 +1325,14 @@
       margin: 0 0 14px;
       font-size: 13px;
       line-height: 1.5;
-      color: var(--text-muted);
+      color: var(--muted);
     }
 
     .modal-list-block {
       margin: 0 0 12px;
       padding: 11px 13px;
       border-radius: 10px;
-      background: var(--surface-alt);
+      background: var(--surface-subtle);
       border: 1px solid var(--border);
       font-size: 12.5px;
       line-height: 1.5;
@@ -1337,7 +1348,7 @@
       text-transform: uppercase;
       letter-spacing: 0.05em;
       margin-bottom: 5px;
-      color: var(--text-muted);
+      color: var(--muted);
     }
 
     .modal-list-block.warn .modal-list-heading {
@@ -1397,6 +1408,233 @@
       opacity: 0.6;
       cursor: not-allowed;
     }
+
+    /* ── Web UI Settings Modal ─────────────────────────────────────── */
+    .settings-card {
+      width: 100%;
+      max-width: 650px;
+      max-height: 86vh;
+      border-radius: 16px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .settings-head {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 18px 22px 14px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-elevated);
+      flex-shrink: 0;
+    }
+
+    .settings-head h2 {
+      margin: 0;
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: -0.015em;
+    }
+
+    .settings-head p {
+      margin: 4px 0 0;
+      font-size: 12.5px;
+      color: var(--muted);
+    }
+
+    .settings-body {
+      padding: 16px 22px 20px;
+      overflow-y: auto;
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .settings-section {
+      display: flex;
+      flex-direction: column;
+      gap: 11px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border);
+    }
+
+    .settings-section:last-child {
+      border-bottom: 0;
+      padding-bottom: 0;
+    }
+
+    .settings-section-title {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--muted);
+    }
+
+    .settings-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px 14px;
+    }
+
+    .setting-field {
+      display: flex;
+      flex-direction: column;
+      gap: 5px;
+      min-width: 0;
+    }
+
+    .setting-field.full {
+      grid-column: 1 / -1;
+    }
+
+    .setting-label-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .setting-label {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--text-secondary);
+    }
+
+    .setting-hint {
+      font-size: 11.5px;
+      line-height: 1.4;
+      color: var(--muted);
+    }
+
+    .setting-input,
+    .setting-select {
+      width: 100%;
+      height: 36px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--text);
+      font-family: inherit;
+      font-size: 13px;
+      outline: none;
+      transition: border-color 140ms ease, background 140ms ease;
+    }
+
+    .setting-input:focus,
+    .setting-select:focus {
+      border-color: var(--accent);
+      background: var(--surface);
+    }
+
+    .setting-input.mono {
+      font-family: var(--mono);
+      font-size: 12.5px;
+    }
+
+    .setting-input.masked {
+      -webkit-text-security: disc;
+      text-security: disc;
+    }
+
+    .secret-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .secret-row .setting-input {
+      flex: 1 1 auto;
+    }
+
+    .secret-pill {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--muted);
+    }
+
+    .secret-pill.saved {
+      color: var(--ok);
+      background: var(--ok-soft);
+      border-color: var(--ok-border);
+    }
+
+    .setting-toggle-row {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      padding: 8px 11px;
+      border-radius: 9px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      cursor: pointer;
+    }
+
+    .setting-toggle-text {
+      display: flex;
+      flex-direction: column;
+      gap: 2px;
+      min-width: 0;
+    }
+
+    .setting-toggle-row input[type="checkbox"] {
+      width: 16px;
+      height: 16px;
+      margin: 0;
+      accent-color: var(--accent);
+      cursor: pointer;
+      flex-shrink: 0;
+    }
+
+    .settings-foot {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 13px 22px;
+      border-top: 1px solid var(--border);
+      background: var(--surface-elevated);
+      flex-shrink: 0;
+    }
+
+    .settings-foot-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+
+    .settings-foot-right {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      flex-shrink: 0;
+    }
+
+    .settings-status {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .settings-status.ok { color: var(--ok); }
+    .settings-status.err { color: var(--err); }
 
     @media (prefers-reduced-motion: reduce) {
       .hero-mark-float,
@@ -1483,6 +1721,13 @@
       </nav>
 
       <div class="actions">
+        <button class="icon-btn settings-btn" id="btn-settings" type="button" title="Configure Home Agent settings">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3"/>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+          </svg>
+          <span class="settings-label">Settings</span>
+        </button>
         <button class="icon-btn reset-btn" id="btn-reset-all" type="button" title="Reset onboarding, conversations &amp; Home Agent app state">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
@@ -1733,6 +1978,7 @@
         <div class="modal-list-heading">Will be preserved</div>
         <ul>
           <li>All Home Assistant files under <code>/homeassistant</code></li>
+          <li>Home Agent Web UI settings in <code>/data/state/settings.json</code></li>
           <li>Custom house rules in <code>/homeassistant/.home-agent/AGENTS.user.md</code></li>
           <li>Custom privacy terms in <code>/data/state/public-hygiene-denylist.txt</code></li>
         </ul>
@@ -1740,6 +1986,184 @@
       <div class="modal-actions">
         <button class="btn-secondary" id="btn-reset-cancel" type="button">Cancel</button>
         <button class="btn-danger-solid" id="btn-reset-confirm" type="button">Reset everything</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Web UI Settings Modal (zero <input type="password"> to prevent browser autofill) ── -->
+  <div class="modal-backdrop" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+    <div class="settings-card">
+      <div class="settings-head">
+        <div>
+          <h2 id="settings-modal-title">Home Agent Settings</h2>
+          <p>Stored in <code>/data/state/settings.json</code> and applied live.</p>
+        </div>
+        <button class="icon-btn square" id="btn-settings-close" type="button" aria-label="Close settings">✕</button>
+      </div>
+
+      <div class="settings-body">
+        <div class="settings-section">
+          <div class="settings-section-title">General &amp; Appearance</div>
+          <div class="settings-grid">
+            <div class="setting-field">
+              <label class="setting-label" for="set-default-ui">Default Ingress UI</label>
+              <select class="setting-select" id="set-default-ui">
+                <option value="switcher">Workspace Switcher</option>
+                <option value="pi_web">PI WEB</option>
+                <option value="agy_hub">Antigravity Hub</option>
+                <option value="terminal">Terminal</option>
+              </select>
+            </div>
+            <div class="setting-field">
+              <label class="setting-label" for="set-terminal-theme">Theme</label>
+              <select class="setting-select" id="set-terminal-theme">
+                <option value="dark">Dark</option>
+                <option value="light">Light</option>
+              </select>
+            </div>
+            <div class="setting-field full">
+              <label class="setting-label" for="set-working-directory">Working directory</label>
+              <input class="setting-input mono" id="set-working-directory" type="text" autocomplete="off" spellcheck="false" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" placeholder="/homeassistant" />
+            </div>
+            <label class="setting-toggle-row">
+              <span class="setting-toggle-text">
+                <span class="setting-label">Debug logging</span>
+                <span class="setting-hint">Verbose supervisor diagnostics in the Home Agent log (secrets stay redacted).</span>
+              </span>
+              <input type="checkbox" id="set-debug-logging" />
+            </label>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <div class="settings-section-title">Antigravity</div>
+          <div class="settings-grid">
+            <div class="setting-field">
+              <label class="setting-label" for="set-agy-remote-name">Machine name</label>
+              <input class="setting-input" id="set-agy-remote-name" type="text" autocomplete="off" spellcheck="false" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" placeholder="Host default" />
+            </div>
+            <div class="setting-field">
+              <label class="setting-label" for="set-agy-default-mode">Default execution mode</label>
+              <select class="setting-select" id="set-agy-default-mode">
+                <option value="default">default</option>
+                <option value="accept-edits">accept-edits</option>
+                <option value="auto">auto</option>
+                <option value="plan">plan</option>
+              </select>
+            </div>
+            <div class="setting-field full">
+              <label class="setting-label" for="set-agy-default-model">Default model override</label>
+              <input class="setting-input mono" id="set-agy-default-model" type="text" autocomplete="off" spellcheck="false" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" placeholder="Leave blank for account default" />
+            </div>
+            <label class="setting-toggle-row">
+              <span class="setting-toggle-text">
+                <span class="setting-label">Enable Local Web Hub (<code>agy --hub</code>)</span>
+                <span class="setting-hint">Runs Antigravity's local web UI server on localhost inside the container.</span>
+              </span>
+              <input type="checkbox" id="set-enable-agy-hub" />
+            </label>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <div class="settings-section-title">Pi &amp; PI WEB</div>
+          <div class="settings-grid">
+            <label class="setting-toggle-row">
+              <span class="setting-toggle-text">
+                <span class="setting-label">Enable PI WEB</span>
+                <span class="setting-hint">Persistent multi-session web workspace for Pi Coding Agent behind Ingress.</span>
+              </span>
+              <input type="checkbox" id="set-enable-pi-web" />
+            </label>
+            <div class="setting-field full">
+              <label class="setting-label" for="set-pi-web-allowed-hosts">PI WEB allowed hostnames</label>
+              <input class="setting-input mono" id="set-pi-web-allowed-hosts" type="text" autocomplete="off" spellcheck="false" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" placeholder="Comma-separated (blank = allow any behind Ingress)" />
+            </div>
+            <div class="setting-field full">
+              <div class="setting-label-row">
+                <label class="setting-label" for="set-gemini-api-key">Gemini API key (for Pi)</label>
+                <span class="secret-pill" id="set-gemini-key-pill">Not set</span>
+              </div>
+              <div class="secret-row">
+                <input class="setting-input mono masked" id="set-gemini-api-key" type="text" autocomplete="off" spellcheck="false" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" placeholder="Paste new key to set or replace" />
+                <button class="icon-btn" id="btn-toggle-key-vis" type="button">Show</button>
+                <button class="icon-btn" id="btn-clear-gemini-key" type="button">Clear</button>
+              </div>
+              <span class="setting-hint">Stored only in <code>/data/state/settings.json</code> (0600) and never written to <code>/homeassistant</code>.</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <div class="settings-section-title">MCP &amp; Headless Browser</div>
+          <div class="settings-grid">
+            <label class="setting-toggle-row">
+              <span class="setting-toggle-text">
+                <span class="setting-label">Enable Home Assistant MCP server</span>
+                <span class="setting-hint">Configures <code>hass-mcp</code> for both Antigravity and Pi with runtime Supervisor auth.</span>
+              </span>
+              <input type="checkbox" id="set-enable-ha-mcp" />
+            </label>
+            <div class="setting-field">
+              <label class="setting-label" for="set-browser-cdp-host">External browser CDP host</label>
+              <input class="setting-input mono" id="set-browser-cdp-host" type="text" autocomplete="off" spellcheck="false" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" placeholder="Auto-discover via Supervisor" />
+            </div>
+            <div class="setting-field">
+              <label class="setting-label" for="set-browser-max-tabs">Concurrent tab limit (1–16)</label>
+              <input class="setting-input mono" id="set-browser-max-tabs" type="number" min="1" max="16" />
+            </div>
+            <div class="setting-field full">
+              <label class="setting-label" for="set-browser-allowed-hosts">Allowed browser hosts</label>
+              <input class="setting-input mono" id="set-browser-allowed-hosts" type="text" autocomplete="off" spellcheck="false" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" placeholder="Comma-separated (e.g. docs.example.com)" />
+            </div>
+            <label class="setting-toggle-row">
+              <span class="setting-toggle-text">
+                <span class="setting-label">Allow external internet navigation</span>
+                <span class="setting-hint">Opt-in toggle allowing <code>ha-browser</code> to visit arbitrary external sites.</span>
+              </span>
+              <input type="checkbox" id="set-browser-allow-external" />
+            </label>
+            <label class="setting-toggle-row">
+              <span class="setting-toggle-text">
+                <span class="setting-label">Enable optional Playwright MCP server</span>
+                <span class="setting-hint">Registers <code>@playwright/mcp</code> for Antigravity &amp; Pi (prefer <code>ha-browser</code> CLI).</span>
+              </span>
+              <input type="checkbox" id="set-enable-playwright-mcp" />
+            </label>
+          </div>
+        </div>
+
+        <div class="settings-section">
+          <div class="settings-section-title">Terminal &amp; Packages</div>
+          <div class="settings-grid">
+            <div class="setting-field">
+              <label class="setting-label" for="set-terminal-font-size">Terminal font size (10–24 px)</label>
+              <input class="setting-input mono" id="set-terminal-font-size" type="number" min="10" max="24" />
+            </div>
+            <div class="setting-field">
+              <label class="setting-label" for="set-extra-npm-packages">Extra global npm packages</label>
+              <input class="setting-input mono" id="set-extra-npm-packages" type="text" autocomplete="off" spellcheck="false" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" placeholder="Comma-separated packages" />
+            </div>
+            <label class="setting-toggle-row">
+              <span class="setting-toggle-text">
+                <span class="setting-label">Persist terminal session with tmux</span>
+                <span class="setting-hint">Keep the web terminal alive across browser reloads and disconnects.</span>
+              </span>
+              <input type="checkbox" id="set-terminal-persistence" />
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="settings-foot">
+        <div class="settings-foot-left">
+          <button class="icon-btn" id="btn-settings-defaults" type="button">Reset defaults</button>
+          <span class="settings-status" id="settings-status"></span>
+        </div>
+        <div class="settings-foot-right">
+          <button class="btn-secondary" id="btn-settings-cancel" type="button">Cancel</button>
+          <button class="btn-primary" id="btn-settings-save" type="button">Save &amp; Apply</button>
+        </div>
       </div>
     </div>
   </div>
@@ -2356,6 +2780,156 @@
         }
       }
 
+      const settingsModal = document.getElementById("settings-modal");
+      const btnSettings = document.getElementById("btn-settings");
+      const btnSettingsClose = document.getElementById("btn-settings-close");
+      const btnSettingsCancel = document.getElementById("btn-settings-cancel");
+      const btnSettingsSave = document.getElementById("btn-settings-save");
+      const btnSettingsDefaults = document.getElementById("btn-settings-defaults");
+      const settingsStatus = document.getElementById("settings-status");
+      const setGeminiKeyInput = document.getElementById("set-gemini-api-key");
+      const setGeminiKeyPill = document.getElementById("set-gemini-key-pill");
+      const btnToggleKeyVis = document.getElementById("btn-toggle-key-vis");
+      const btnClearGeminiKey = document.getElementById("btn-clear-gemini-key");
+
+      let settingsSaving = false;
+      let clearGeminiKeyQueued = false;
+
+      function setSettingsStatus(msg, cls) {
+        settingsStatus.textContent = msg || "";
+        settingsStatus.className = "settings-status" + (cls ? " " + cls : "");
+      }
+
+      function updateGeminiKeyPill(isSet) {
+        if (clearGeminiKeyQueued) {
+          setGeminiKeyPill.textContent = "Will clear on save";
+          setGeminiKeyPill.className = "secret-pill";
+        } else if (isSet) {
+          setGeminiKeyPill.textContent = "Saved";
+          setGeminiKeyPill.className = "secret-pill saved";
+        } else {
+          setGeminiKeyPill.textContent = "Not set";
+          setGeminiKeyPill.className = "secret-pill";
+        }
+      }
+
+      function splitListInput(raw) {
+        return String(raw || "")
+          .replace(/\n/g, ",")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+      }
+
+      function populateSettingsForm(cfg) {
+        document.getElementById("set-default-ui").value = cfg.default_ui || "switcher";
+        document.getElementById("set-terminal-theme").value = cfg.terminal_theme || "dark";
+        document.getElementById("set-working-directory").value = cfg.working_directory || "/homeassistant";
+        document.getElementById("set-debug-logging").checked = Boolean(cfg.debug_logging);
+        document.getElementById("set-agy-remote-name").value = cfg.agy_remote_name || "";
+        document.getElementById("set-agy-default-mode").value = cfg.agy_default_mode || "default";
+        document.getElementById("set-agy-default-model").value = cfg.agy_default_model || "";
+        document.getElementById("set-enable-agy-hub").checked = Boolean(cfg.enable_agy_hub);
+        document.getElementById("set-enable-pi-web").checked = cfg.enable_pi_web !== false;
+        document.getElementById("set-pi-web-allowed-hosts").value = (cfg.pi_web_allowed_hosts || []).join(", ");
+        document.getElementById("set-enable-ha-mcp").checked = cfg.enable_ha_mcp !== false;
+        document.getElementById("set-browser-cdp-host").value = cfg.browser_cdp_host || "";
+        document.getElementById("set-browser-max-tabs").value = String(cfg.browser_max_tabs || 4);
+        document.getElementById("set-browser-allowed-hosts").value = (cfg.browser_allowed_hosts || []).join(", ");
+        document.getElementById("set-browser-allow-external").checked = Boolean(cfg.browser_allow_external);
+        document.getElementById("set-enable-playwright-mcp").checked = Boolean(cfg.enable_playwright_mcp);
+        document.getElementById("set-terminal-font-size").value = String(cfg.terminal_font_size || 14);
+        document.getElementById("set-extra-npm-packages").value = (cfg.extra_npm_packages || []).join(", ");
+        document.getElementById("set-terminal-persistence").checked = cfg.terminal_persistence !== false;
+
+        setGeminiKeyInput.value = "";
+        setGeminiKeyInput.classList.add("masked");
+        btnToggleKeyVis.textContent = "Show";
+        clearGeminiKeyQueued = false;
+        updateGeminiKeyPill(Boolean(cfg.gemini_api_key_set));
+      }
+
+      async function openSettingsModal() {
+        setSettingsStatus("Loading…", "");
+        settingsModal.classList.add("open");
+        try {
+          const resp = await fetch("api/settings", { cache: "no-store" });
+          const data = await resp.json();
+          if (data.ok && data.settings) {
+            populateSettingsForm(data.settings);
+            setSettingsStatus("", "");
+          } else {
+            setSettingsStatus("Could not load settings", "err");
+          }
+        } catch (err) {
+          console.error("Failed to load Home Agent settings", err);
+          setSettingsStatus("Could not reach Home Agent", "err");
+        }
+      }
+
+      function closeSettingsModal() {
+        if (settingsSaving) return;
+        settingsModal.classList.remove("open");
+      }
+
+      async function saveSettings(resetDefaults) {
+        if (settingsSaving) return;
+        settingsSaving = true;
+        btnSettingsSave.disabled = true;
+        btnSettingsDefaults.disabled = true;
+        setSettingsStatus(resetDefaults ? "Resetting…" : "Saving & applying…", "");
+        try {
+          const payload = resetDefaults
+            ? { reset_defaults: true }
+            : {
+                default_ui: document.getElementById("set-default-ui").value,
+                terminal_theme: document.getElementById("set-terminal-theme").value,
+                working_directory: document.getElementById("set-working-directory").value.trim() || "/homeassistant",
+                debug_logging: document.getElementById("set-debug-logging").checked,
+                agy_remote_name: document.getElementById("set-agy-remote-name").value.trim(),
+                agy_default_mode: document.getElementById("set-agy-default-mode").value,
+                agy_default_model: document.getElementById("set-agy-default-model").value.trim(),
+                enable_agy_hub: document.getElementById("set-enable-agy-hub").checked,
+                enable_pi_web: document.getElementById("set-enable-pi-web").checked,
+                pi_web_allowed_hosts: splitListInput(document.getElementById("set-pi-web-allowed-hosts").value),
+                enable_ha_mcp: document.getElementById("set-enable-ha-mcp").checked,
+                browser_cdp_host: document.getElementById("set-browser-cdp-host").value.trim(),
+                browser_max_tabs: parseInt(document.getElementById("set-browser-max-tabs").value, 10) || 4,
+                browser_allowed_hosts: splitListInput(document.getElementById("set-browser-allowed-hosts").value),
+                browser_allow_external: document.getElementById("set-browser-allow-external").checked,
+                enable_playwright_mcp: document.getElementById("set-enable-playwright-mcp").checked,
+                terminal_font_size: parseInt(document.getElementById("set-terminal-font-size").value, 10) || 14,
+                extra_npm_packages: splitListInput(document.getElementById("set-extra-npm-packages").value),
+                terminal_persistence: document.getElementById("set-terminal-persistence").checked,
+                gemini_api_key: setGeminiKeyInput.value.trim(),
+                clear_gemini_api_key: clearGeminiKeyQueued,
+              };
+
+          const resp = await fetch("api/settings", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload),
+          });
+          const data = await resp.json();
+          if (data.ok && data.settings) {
+            populateSettingsForm(data.settings);
+            if (data.status) {
+              renderStatus(data.status);
+            }
+            setSettingsStatus(resetDefaults ? "Defaults restored & applied" : "Saved & applied", "ok");
+          } else {
+            setSettingsStatus(data.error || "Save failed", "err");
+          }
+        } catch (err) {
+          console.error("Failed to save Home Agent settings", err);
+          setSettingsStatus("Could not reach Home Agent", "err");
+        } finally {
+          settingsSaving = false;
+          btnSettingsSave.disabled = false;
+          btnSettingsDefaults.disabled = false;
+        }
+      }
+
       async function refresh() {
         try {
           const resp = await fetch("api/status", { cache: "no-store" });
@@ -2375,6 +2949,30 @@
       btnResume.addEventListener("click", () => toggleRemoteControl(true));
       btnPause.addEventListener("click", () => toggleRemoteControl(false));
       btnLogout.addEventListener("click", handleSignOutClick);
+      btnSettings.addEventListener("click", openSettingsModal);
+      btnSettingsClose.addEventListener("click", closeSettingsModal);
+      btnSettingsCancel.addEventListener("click", closeSettingsModal);
+      btnSettingsSave.addEventListener("click", () => saveSettings(false));
+      btnSettingsDefaults.addEventListener("click", () => saveSettings(true));
+      btnToggleKeyVis.addEventListener("click", () => {
+        const masked = setGeminiKeyInput.classList.toggle("masked");
+        btnToggleKeyVis.textContent = masked ? "Show" : "Hide";
+      });
+      btnClearGeminiKey.addEventListener("click", () => {
+        setGeminiKeyInput.value = "";
+        clearGeminiKeyQueued = true;
+        updateGeminiKeyPill(false);
+      });
+      setGeminiKeyInput.addEventListener("input", () => {
+        if (setGeminiKeyInput.value.trim()) {
+          clearGeminiKeyQueued = false;
+          setGeminiKeyPill.textContent = "New key ready";
+          setGeminiKeyPill.className = "secret-pill saved";
+        }
+      });
+      settingsModal.addEventListener("click", (ev) => {
+        if (ev.target === settingsModal) closeSettingsModal();
+      });
       btnResetAll.addEventListener("click", openResetModal);
       btnResetCancel.addEventListener("click", closeResetModal);
       btnResetConfirm.addEventListener("click", confirmResetAll);
@@ -2382,8 +2980,9 @@
         if (ev.target === resetModal) closeResetModal();
       });
       document.addEventListener("keydown", (ev) => {
-        if (ev.key === "Escape" && resetModal.classList.contains("open")) {
-          closeResetModal();
+        if (ev.key === "Escape") {
+          if (settingsModal.classList.contains("open")) closeSettingsModal();
+          else if (resetModal.classList.contains("open")) closeResetModal();
         }
       });
       document.getElementById("btn-hide-setup").addEventListener("click", () => hideSetupDrawer(false));

@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.8] - 2026-12-22
+
+### Changed
+- **100% Web-UI-only Settings (empty HA Configuration tab):** Moved all remaining Home Agent configuration options (`default_ui`, `working_directory`, `terminal_theme`, `terminal_font_size`, `terminal_persistence`, `agy_remote_name`, `agy_default_mode`, `agy_default_model`, `enable_agy_hub`, `enable_pi_web`, `pi_web_allowed_hosts`, `gemini_api_key`, `enable_ha_mcp`, `browser_*`, `enable_playwright_mcp`, `extra_npm_packages`, `debug_logging`) into a live-applying **Settings** modal inside the Home Agent Web UI (`GET/POST /api/settings`, persisted atomically in `/data/state/settings.json` with `0600` permissions). Existing `/data/options.json` values from earlier versions migrate automatically on first boot.
+- **Empty `config.yaml` options/schema:** Cleared `options: {}` and `schema: {}` in Home Assistant's App Configuration tab, eliminating Supervisor `Got {}` schema errors on upgrade and preventing browser password managers from autofilling saved credentials into `agy_default_model` + `gemini_api_key`.
+- **Autofill-proof API key input:** The Web UI **Settings** modal uses masked text inputs with zero `<input type="password">` fields so browser password managers never hijack or overwrite settings.
+
 ## [0.1.7] - 2026-12-22
 
 ### Changed

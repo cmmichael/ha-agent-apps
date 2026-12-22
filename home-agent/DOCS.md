@@ -16,13 +16,13 @@ On the **Home Agent** info page (**Settings → Apps → Home Agent**), enable t
 3. An embedded terminal opens automatically running `agy login --no-browser` inside a sticky `tmux` session. Open the sign-in link in your browser, approve your Google Account, and paste the code into the terminal.
 4. Once sign-in succeeds, Home Agent runs a one-time, read-only **Welcome & Home Assistant Audit** conversation on fresh installs (when the **Run one-time audit and health check upon sign-in** checkbox is left checked and no saved conversations exist yet), starts `agy --remote-control server run`, and moves the setup terminal into the background. Click **Open Antigravity Web ↗** (`https://antigravity.google.com`) or connect from **Antigravity Mobile** (iOS & Android).
 
-You can pause/resume Remote Control, switch the **Host Default Permission Preset** (**Request Review**, **Auto**, or **⚡ Turbo**), **Sign out**, or use **Reset all** (to sign out and purge onboarding conversations and app-created state under `/data/state/` while preserving `/homeassistant` files, custom `AGENTS.user.md`, and `public-hygiene-denylist.txt`) directly from the Home Agent Web UI — changes persist across restarts with no YAML edits or App restarts required.
+You can pause/resume Remote Control, switch the **Host Default Permission Preset** (**Request Review**, **Auto**, or **⚡ Turbo**), configure all app options via **Settings** in the topbar (stored in `/data/state/settings.json` and applied live), **Sign out**, or use **Reset all** (to sign out and purge onboarding conversations and app-created state under `/data/state/` while preserving `/homeassistant` files, Web UI settings, custom `AGENTS.user.md`, and `public-hygiene-denylist.txt`) directly from the Home Agent Web UI — no Home Assistant Configuration tab edits or App restarts required.
 
 ## 3. PI WEB (Secondary Workspace)
 
 Switch to the **PI WEB** tab whenever you prefer a self-hosted multi-session web UI served directly through Home Assistant Ingress:
 
-- **Gemini API Key:** Set `gemini_api_key` in the **Configuration** tab and restart Home Agent.
+- **Gemini API Key:** Click **Settings** in the Home Agent topbar, paste your Gemini API key under **Pi & PI WEB**, and click **Save & Apply**.
 - **OAuth / Subscription (Google AI Ultra, Anthropic, OpenAI, etc.):** Open the **Terminal** tab, run `pi`, and type `/login`.
 
 ## 4. Optional Companion App: Playwright Browser

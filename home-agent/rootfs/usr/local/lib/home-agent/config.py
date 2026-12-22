@@ -9,7 +9,9 @@ import pathlib
 import tempfile
 from typing import Any
 
-DEFAULT_OPTIONS_PATH = pathlib.Path("/data/options.json")
+DEFAULT_SETTINGS_PATH = pathlib.Path("/data/state/settings.json")
+LEGACY_OPTIONS_PATH = pathlib.Path("/data/options.json")
+DEFAULT_OPTIONS_PATH = DEFAULT_SETTINGS_PATH
 VALID_DEFAULT_UIS = {"switcher", "pi_web", "agy_hub", "terminal"}
 VALID_AGY_MODES = {"default", "accept-edits", "auto", "plan"}
 VALID_AGY_PERMISSION_PRESETS = {"request-review", "auto", "turbo"}
@@ -66,7 +68,10 @@ def _as_int(value: Any, default: int, minimum: int, maximum: int) -> int:
 
 
 def _as_str_tuple(value: Any) -> tuple[str, ...]:
-    if not isinstance(value, list):
+    if isinstance(value, str):
+        items = [part.strip() for part in value.replace("\n", ",").split(",")]
+        return tuple(item for item in items if item)
+    if not isinstance(value, (list, tuple)):
         return ()
     cleaned = []
     for item in value:
@@ -105,45 +110,123 @@ def write_json_atomic(path: pathlib.Path, data: Any, mode: int = 0o644) -> None:
         raise
 
 
-def load_options(path: pathlib.Path = DEFAULT_OPTIONS_PATH) -> AppOptions:
-    """Load Home Assistant App options with resilient fallbacks."""
-    raw = read_json_safe(path, default={})
+def options_to_dict(options: AppOptions, *, include_secrets: bool = False) -> dict[str, Any]:
+    """Serialize AppOptions to a JSON-friendly dict (redacting secrets by default)."""
+    data: dict[str, Any] = {
+        "default_ui": options.default_ui,
+        "working_directory": options.working_directory,
+        "enable_pi_web": options.enable_pi_web,
+        "pi_web_allowed_hosts": list(options.pi_web_allowed_hosts),
+        "agy_remote_name": options.agy_remote_name,
+        "enable_agy_hub": options.enable_agy_hub,
+        "agy_default_mode": options.agy_default_mode,
+        "agy_default_model": options.agy_default_model,
+        "enable_ha_mcp": options.enable_ha_mcp,
+        "browser_cdp_host": options.browser_cdp_host,
+        "browser_allowed_hosts": list(options.browser_allowed_hosts),
+        "browser_allow_external": options.browser_allow_external,
+        "browser_max_tabs": options.browser_max_tabs,
+        "enable_playwright_mcp": options.enable_playwright_mcp,
+        "terminal_font_size": options.terminal_font_size,
+        "terminal_theme": options.terminal_theme,
+        "terminal_persistence": options.terminal_persistence,
+        "extra_npm_packages": list(options.extra_npm_packages),
+        "debug_logging": options.debug_logging,
+    }
+    if include_secrets:
+        data["gemini_api_key"] = options.gemini_api_key
+    else:
+        data["gemini_api_key_set"] = bool(options.gemini_api_key)
+    return data
+
+
+def parse_options(raw: dict[str, Any], *, base: AppOptions | None = None) -> AppOptions:
+    """Validate and coerce a raw settings mapping into AppOptions."""
     if not isinstance(raw, dict):
         raw = {}
 
-    default_ui = str(raw.get("default_ui") or "switcher").strip()
+    merged: dict[str, Any] = options_to_dict(base, include_secrets=True) if base is not None else {}
+    for key, value in raw.items():
+        if key == "gemini_api_key":
+            # Keep existing stored key unless explicitly set non-empty or cleared via clear_gemini_api_key
+            text = str(value or "").strip()
+            if text:
+                merged["gemini_api_key"] = text
+            elif base is None:
+                merged["gemini_api_key"] = ""
+            continue
+        if key == "clear_gemini_api_key":
+            continue
+        merged[key] = value
+    if _as_bool(raw.get("clear_gemini_api_key"), False):
+        merged["gemini_api_key"] = ""
+
+    default_ui = str(merged.get("default_ui") or "switcher").strip()
     if default_ui not in VALID_DEFAULT_UIS:
         default_ui = "switcher"
 
-    working_directory = str(raw.get("working_directory") or "/homeassistant").strip() or "/homeassistant"
+    working_directory = str(merged.get("working_directory") or "/homeassistant").strip() or "/homeassistant"
 
-    agy_mode = str(raw.get("agy_default_mode") or "default").strip()
+    agy_mode = str(merged.get("agy_default_mode") or "default").strip()
     if agy_mode not in VALID_AGY_MODES:
         agy_mode = "default"
 
-    theme = str(raw.get("terminal_theme") or "dark").strip()
+    theme = str(merged.get("terminal_theme") or "dark").strip()
     if theme not in VALID_THEMES:
         theme = "dark"
 
     return AppOptions(
         default_ui=default_ui,
         working_directory=working_directory,
-        enable_pi_web=_as_bool(raw.get("enable_pi_web"), True),
-        pi_web_allowed_hosts=_as_str_tuple(raw.get("pi_web_allowed_hosts")),
-        agy_remote_name=str(raw.get("agy_remote_name") or "").strip(),
-        enable_agy_hub=_as_bool(raw.get("enable_agy_hub"), False),
+        enable_pi_web=_as_bool(merged.get("enable_pi_web"), True),
+        pi_web_allowed_hosts=_as_str_tuple(merged.get("pi_web_allowed_hosts")),
+        agy_remote_name=str(merged.get("agy_remote_name") or "").strip(),
+        enable_agy_hub=_as_bool(merged.get("enable_agy_hub"), False),
         agy_default_mode=agy_mode,
-        agy_default_model=str(raw.get("agy_default_model") or "").strip(),
-        gemini_api_key=str(raw.get("gemini_api_key") or "").strip(),
-        enable_ha_mcp=_as_bool(raw.get("enable_ha_mcp"), True),
-        browser_cdp_host=str(raw.get("browser_cdp_host") or "").strip(),
-        browser_allowed_hosts=_as_str_tuple(raw.get("browser_allowed_hosts")),
-        browser_allow_external=_as_bool(raw.get("browser_allow_external"), False),
-        browser_max_tabs=_as_int(raw.get("browser_max_tabs"), 4, 1, 16),
-        enable_playwright_mcp=_as_bool(raw.get("enable_playwright_mcp"), False),
-        terminal_font_size=_as_int(raw.get("terminal_font_size"), 14, 10, 24),
+        agy_default_model=str(merged.get("agy_default_model") or "").strip(),
+        gemini_api_key=str(merged.get("gemini_api_key") or "").strip(),
+        enable_ha_mcp=_as_bool(merged.get("enable_ha_mcp"), True),
+        browser_cdp_host=str(merged.get("browser_cdp_host") or "").strip(),
+        browser_allowed_hosts=_as_str_tuple(merged.get("browser_allowed_hosts")),
+        browser_allow_external=_as_bool(merged.get("browser_allow_external"), False),
+        browser_max_tabs=_as_int(merged.get("browser_max_tabs"), 4, 1, 16),
+        enable_playwright_mcp=_as_bool(merged.get("enable_playwright_mcp"), False),
+        terminal_font_size=_as_int(merged.get("terminal_font_size"), 14, 10, 24),
         terminal_theme=theme,
-        terminal_persistence=_as_bool(raw.get("terminal_persistence"), True),
-        extra_npm_packages=_as_str_tuple(raw.get("extra_npm_packages")),
-        debug_logging=_as_bool(raw.get("debug_logging"), False),
+        terminal_persistence=_as_bool(merged.get("terminal_persistence"), True),
+        extra_npm_packages=_as_str_tuple(merged.get("extra_npm_packages")),
+        debug_logging=_as_bool(merged.get("debug_logging"), False),
     )
+
+
+def save_options(options: AppOptions, path: pathlib.Path = DEFAULT_SETTINGS_PATH) -> None:
+    """Persist Web UI settings atomically with restrictive permissions."""
+    write_json_atomic(path, options_to_dict(options, include_secrets=True), mode=0o600)
+
+
+def load_options(
+    path: pathlib.Path | None = None,
+    *,
+    legacy_path: pathlib.Path | None = LEGACY_OPTIONS_PATH,
+) -> AppOptions:
+    """Load Home Agent settings from Web UI state, migrating legacy HA options.json once if present."""
+    if path is not None:
+        raw = read_json_safe(path, default={})
+        return parse_options(raw if isinstance(raw, dict) else {})
+
+    settings_path = DEFAULT_SETTINGS_PATH
+    if settings_path.is_file():
+        raw = read_json_safe(settings_path, default={})
+        return parse_options(raw if isinstance(raw, dict) else {})
+
+    if legacy_path is not None and legacy_path.is_file():
+        legacy_raw = read_json_safe(legacy_path, default={})
+        if isinstance(legacy_raw, dict) and legacy_raw:
+            migrated = parse_options(legacy_raw)
+            try:
+                save_options(migrated, settings_path)
+            except OSError:
+                pass
+            return migrated
+
+    return AppOptions()

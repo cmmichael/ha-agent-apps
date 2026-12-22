@@ -284,6 +284,37 @@ def main(argv: list[str]) -> int:
         ).stdout
         assert json.loads(reset_preset_raw)["permission_preset"] == "request-review", reset_preset_raw
 
+        # Verify GET/POST /api/settings works end-to-end through nginx Ingress and persists under AppArmor
+        settings_get = json.loads(wait_for_200(name, "/api/settings", time.monotonic() + 10.0))
+        assert settings_get["ok"] is True and settings_get["settings"]["terminal_theme"] == "dark", settings_get
+        assert "gemini_api_key" not in settings_get["settings"], settings_get
+        settings_post = json.loads(
+            exec_in_container(
+                name,
+                [
+                    "curl", "-sf", "-X", "POST",
+                    "-H", "Content-Type: application/json",
+                    "-d", '{"terminal_theme":"light","agy_remote_name":"smoke-ha"}',
+                    "http://127.0.0.1:8099/api/settings",
+                ],
+            ).stdout
+        )
+        assert settings_post["ok"] is True and settings_post["status"]["theme"] == "light", settings_post
+        assert settings_post["status"]["hostname"] == "smoke-ha", settings_post
+        exec_in_container(name, ["test", "-f", "/data/state/settings.json"])
+        settings_reset = json.loads(
+            exec_in_container(
+                name,
+                [
+                    "curl", "-sf", "-X", "POST",
+                    "-H", "Content-Type: application/json",
+                    "-d", '{"reset_defaults":true}',
+                    "http://127.0.0.1:8099/api/settings",
+                ],
+            ).stdout
+        )
+        assert settings_reset["ok"] is True and settings_reset["status"]["theme"] == "dark", settings_reset
+
         # Verify PI WEB stats structure, auto_seed_welcome, and POST /api/reset (default + full_purge) under AppArmor
         assert "stats" in status["harnesses"]["pi_web"], status["harnesses"]["pi_web"]
         assert agy_status.get("auto_seed_welcome") is True, agy_status

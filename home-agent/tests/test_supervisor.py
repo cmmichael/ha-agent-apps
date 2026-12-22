@@ -619,6 +619,59 @@ class TestSupervisor(unittest.TestCase):
                 self.assertTrue(sup.agy_auto_seed_welcome)
                 self.assertFalse(rc_ticked.is_set())
 
+    def test_update_settings_persists_live_applies_and_never_exposes_secret(self) -> None:
+        import json
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            workdir = base / "homeassistant"
+            workdir.mkdir(parents=True, exist_ok=True)
+            paths = RuntimePaths(
+                home_dir=base / "root",
+                data_dir=base / "data",
+                run_dir=base / "run",
+                share_dir=ROOTFS / "usr/local/share/home-agent",
+            )
+            paths.state_dir.mkdir(parents=True, exist_ok=True)
+            paths.run_dir.mkdir(parents=True, exist_ok=True)
+            sup = HomeAgentSupervisor(
+                AppOptions(working_directory=str(workdir)),
+                paths,
+                paths.run_dir / "nginx.conf",
+            )
+
+            res = sup.update_settings(
+                {
+                    "terminal_theme": "light",
+                    "agy_remote_name": "living-room-ha",
+                    "agy_default_model": "gemini-3-pro",
+                    "gemini_api_key": "AIzaSuperSecretTestKey",
+                    "browser_allowed_hosts": ["docs.example.com"],
+                }
+            )
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["settings"]["terminal_theme"], "light")
+            self.assertEqual(res["settings"]["agy_remote_name"], "living-room-ha")
+            self.assertEqual(res["settings"]["agy_default_model"], "gemini-3-pro")
+            self.assertTrue(res["settings"]["gemini_api_key_set"])
+            self.assertNotIn("AIzaSuperSecretTestKey", str(res))
+            self.assertEqual(res["status"]["theme"], "light")
+            self.assertEqual(res["status"]["hostname"], "living-room-ha")
+            self.assertTrue((paths.state_dir / "settings.json").is_file())
+            self.assertEqual((paths.state_dir / "settings.json").stat().st_mode & 0o777, 0o600)
+
+            # Updating another field preserves stored key; clearing model removes it from agy settings.json
+            res2 = sup.update_settings({"agy_default_model": "", "terminal_font_size": 16})
+            self.assertTrue(res2["settings"]["gemini_api_key_set"])
+            self.assertEqual(res2["settings"]["terminal_font_size"], 16)
+            agy_cfg = json.loads((paths.gemini_state / "antigravity-cli" / "settings.json").read_text(encoding="utf-8"))
+            self.assertNotIn("model", agy_cfg)
+
+            # Reset defaults restores defaults and clears stored key
+            res3 = sup.update_settings({}, reset_defaults=True)
+            self.assertEqual(res3["settings"]["terminal_theme"], "dark")
+            self.assertFalse(res3["settings"]["gemini_api_key_set"])
+
 
 if __name__ == "__main__":
     unittest.main()
