@@ -13,6 +13,7 @@ import socket
 import subprocess
 import threading
 import time
+import urllib.request
 from typing import Any, Callable
 
 from browser_discovery import probe_browser_status
@@ -195,6 +196,82 @@ def probe_agy_stats(env: dict[str, str], timeout: float = 6.0) -> dict[str, Any]
             if "active_turns" in srv:
                 stats["active_turns"] = srv["active_turns"]
     except Exception:
+        pass
+
+    return stats
+
+
+def parse_pi_web_status(snapshot: Any) -> dict[str, int] | None:
+    """Parse PI WEB /api/status machine status snapshot into session activity counts."""
+    if not isinstance(snapshot, dict):
+        return None
+    sessions = snapshot.get("sessions")
+    if not isinstance(sessions, dict):
+        return None
+    active = 0
+    waiting = 0
+    unread = 0
+    for flags in sessions.values():
+        if not isinstance(flags, dict):
+            continue
+        is_working = bool(flags.get("core:working"))
+        is_waiting = bool(flags.get("core:intervention-required"))
+        is_unread = bool(flags.get("core:unread"))
+        if is_waiting:
+            waiting += 1
+        if is_working or is_waiting:
+            active += 1
+        if is_unread:
+            unread += 1
+    return {
+        "sessions_active": active,
+        "sessions_waiting": waiting,
+        "sessions_unread": unread,
+    }
+
+
+def probe_pi_web_stats(
+    pi_state_dir: pathlib.Path,
+    *,
+    base_url: str = "http://127.0.0.1:8504",
+    timeout: float = 3.0,
+) -> dict[str, Any]:
+    """Collect directly available PI WEB live session, saved thread, and project stats."""
+    stats: dict[str, Any] = {
+        "sessions_active": None,
+        "sessions_waiting": None,
+        "sessions_unread": None,
+        "sessions_total": None,
+        "projects_total": None,
+    }
+
+    try:
+        req = urllib.request.Request(f"{base_url.rstrip('/')}/api/status", headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            parsed = parse_pi_web_status(json.loads(resp.read().decode("utf-8")))
+            if parsed is not None:
+                stats.update(parsed)
+    except Exception:
+        pass
+
+    try:
+        req = urllib.request.Request(f"{base_url.rstrip('/')}/api/projects", headers={"Accept": "application/json"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            projects_payload = json.loads(resp.read().decode("utf-8"))
+            if isinstance(projects_payload, list):
+                stats["projects_total"] = len(projects_payload)
+            elif isinstance(projects_payload, dict) and isinstance(projects_payload.get("projects"), list):
+                stats["projects_total"] = len(projects_payload["projects"])
+    except Exception:
+        pass
+
+    try:
+        sessions_root = pi_state_dir / "agent" / "sessions"
+        if sessions_root.is_dir():
+            stats["sessions_total"] = sum(1 for p in sessions_root.rglob("*.jsonl") if p.is_file())
+        else:
+            stats["sessions_total"] = 0
+    except OSError:
         pass
 
     return stats
@@ -412,6 +489,15 @@ class HomeAgentSupervisor:
         self.agy_last_stats_check = 0.0
         self._agy_stats_probing = False
         self._agy_fast_poll_until = 0.0
+        self.pi_web_stats: dict[str, Any] = {
+            "sessions_active": None,
+            "sessions_waiting": None,
+            "sessions_unread": None,
+            "sessions_total": None,
+            "projects_total": None,
+        }
+        self.pi_web_last_stats_check = 0.0
+        self._pi_web_stats_probing = False
         self.agy_hub_ready = False
         self._agy_hub_token = ""
         self._agy_rc_state_file = paths.state_dir / "agy-remote-control.json"
@@ -803,6 +889,11 @@ class HomeAgentSupervisor:
     def status_snapshot(self) -> dict[str, Any]:
         with self.lock:
             svc_map = {svc.name: svc.state() for svc in self.services}
+            pi_server_proc = next((svc for svc in self.services if svc.name == "pi-web-server"), None)
+            pi_uptime_s: int | None = None
+            if pi_server_proc is not None and pi_server_proc.running and pi_server_proc.started_at > 0:
+                pi_uptime_s = max(0, int(time.monotonic() - pi_server_proc.started_at))
+
             rc_state = "disabled"
             rc_uptime_s: int | None = None
             if self.agy_remote_enabled:
@@ -820,6 +911,9 @@ class HomeAgentSupervisor:
             stats_payload = dict(self.agy_stats)
             stats_payload["uptime_seconds"] = rc_uptime_s
 
+            pi_stats_payload = dict(self.pi_web_stats)
+            pi_stats_payload["uptime_seconds"] = pi_uptime_s
+
             return {
                 "app_version": self.app_version,
                 "hostname": self.hostname,
@@ -835,6 +929,7 @@ class HomeAgentSupervisor:
                         "enabled": self.options.enable_pi_web,
                         "sessiond": svc_map.get("pi-web-sessiond", "disabled"),
                         "server": svc_map.get("pi-web-server", "disabled"),
+                        "stats": pi_stats_payload,
                     },
                     "antigravity": {
                         "signed_in": self.agy_signed_in,
@@ -858,6 +953,38 @@ class HomeAgentSupervisor:
                 "ha_mcp_enabled": self.options.enable_ha_mcp,
                 "browser": dict(self.browser_status),
             }
+
+    def reset_onboarding(self) -> dict[str, Any]:
+        """Reset Antigravity sign-in, runtime overrides, and first-run marker for clean onboarding tests."""
+        signout = self.sign_out_agy()
+
+        for state_file in (
+            self._agy_rc_state_file,
+            self._agy_preset_state_file,
+            self.paths.state_dir / "first-run-completed.json",
+        ):
+            try:
+                state_file.unlink(missing_ok=True)
+            except OSError as exc:
+                LOG.warning("Could not remove %s during reset: %s", state_file, exc)
+
+        default_preset = self.options.agy_permission_preset
+        try:
+            apply_agy_permission_preset(self.options, self.paths, default_preset)
+        except Exception as exc:
+            LOG.warning("Could not reset Antigravity settings.json during reset: %s", exc)
+
+        with self.lock:
+            self.agy_permission_preset = default_preset
+            self.agy_remote_enabled = False
+            self.agy_rc_proc = None
+
+        return {
+            "ok": bool(signout.get("ok", True)),
+            "reset": True,
+            "error": str(signout.get("error") or ""),
+            "status": self.status_snapshot(),
+        }
 
     def _start_status_api(self) -> None:
         supervisor = self
@@ -943,6 +1070,11 @@ class HomeAgentSupervisor:
                     self._send_json(200, result)
                     return
 
+                if path == "/api/reset":
+                    result = supervisor.reset_onboarding()
+                    self._send_json(200, result)
+                    return
+
                 self.send_response(404)
                 self.end_headers()
 
@@ -974,6 +1106,26 @@ class HomeAgentSupervisor:
                     self._agy_stats_probing = False
 
         threading.Thread(target=_probe, name="agy-stats-probe", daemon=True).start()
+
+    def _maybe_probe_pi_web_stats(self, now: float) -> None:
+        with self.lock:
+            if not self.options.enable_pi_web or self._pi_web_stats_probing:
+                return
+            if self.pi_web_last_stats_check > 0.0 and now - self.pi_web_last_stats_check < 15.0:
+                return
+            self._pi_web_stats_probing = True
+            self.pi_web_last_stats_check = now
+
+        def _probe() -> None:
+            try:
+                stats = probe_pi_web_stats(self.paths.pi_state)
+                with self.lock:
+                    self.pi_web_stats = stats
+            finally:
+                with self.lock:
+                    self._pi_web_stats_probing = False
+
+        threading.Thread(target=_probe, name="pi-web-stats-probe", daemon=True).start()
 
     def _tick_agy(self, now: float) -> None:
         if self.agy_hub_proc is not None:
@@ -1046,6 +1198,7 @@ class HomeAgentSupervisor:
             for svc in self.services:
                 svc.tick(now)
             self._tick_agy(now)
+            self._maybe_probe_pi_web_stats(now)
             self._tick_browser(now)
             self.stop_event.wait(2.0)
 

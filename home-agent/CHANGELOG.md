@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.4] - 2026-12-22
+
+### Added
+- **PI WEB logo & live stats:** Added the official 3-block **Pi** logo to the **PI WEB** tab and workspace card, plus asynchronous local probing of PI WEB's `/api/status`, `/api/projects`, and Pi session store to display **Active Sessions**, **Saved Sessions**, **Projects**, and **Server Uptime**.
+- **Topbar Reset All button (`POST /api/reset`):** Added a two-click **Reset all** control in the header bar to sign out of Antigravity, clear runtime overrides (`agy-remote-control.json`, `agy-permission-preset.json`) and the `first-run` completion marker, and return immediately to the first-time onboarding screen.
+
+### Changed
+- Removed the unrelated bottom diagnostics strip from the **PI WEB** card and replaced it with a minimal version footer (`Home Agent vX.Y.Z · agy ... · pi ...`) centered below the cards.
+
 ## [0.1.3] - 2026-12-22
 
 ### Added

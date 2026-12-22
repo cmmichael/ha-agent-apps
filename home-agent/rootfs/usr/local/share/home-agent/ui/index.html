@@ -1051,16 +1051,17 @@
       font-size: 12px;
     }
 
-    /* ── Secondary Workspace & Environment Strip ───────────────────── */
-    .companion-card {
+    /* ── Secondary PI WEB Workspace Card ───────────────────────────── */
+    .pi-card {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 16px;
+      border-radius: 18px;
+      box-shadow: var(--card-shadow);
       overflow: hidden;
     }
 
-    .companion-row {
-      padding: 16px 22px;
+    .pi-header {
+      padding: 20px 24px;
       display: flex;
       align-items: center;
       justify-content: space-between;
@@ -1068,56 +1069,145 @@
       flex-wrap: wrap;
     }
 
-    .companion-info {
+    .pi-identity {
       display: flex;
       align-items: center;
-      gap: 12px;
+      gap: 14px;
       min-width: 0;
       flex: 1 1 260px;
     }
 
-    .companion-title {
-      font-size: 14px;
-      font-weight: 600;
+    .pi-emblem {
+      width: 48px;
+      height: 48px;
+      border-radius: 14px;
+      background: linear-gradient(180deg, var(--surface-elevated), var(--surface-subtle));
+      border: 1px solid var(--border);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      box-shadow: 0 8px 20px -14px rgba(0, 0, 0, 0.55);
+    }
+
+    .pi-emblem svg {
+      width: 26px;
+      height: 26px;
+      display: block;
+    }
+
+    .pi-emblem.busy {
+      box-shadow: 0 0 22px -6px rgba(77, 154, 191, 0.42);
+    }
+
+    .pi-title-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .pi-title {
+      font-size: 16px;
+      font-weight: 700;
+      letter-spacing: -0.02em;
       color: var(--text);
     }
 
-    .companion-desc {
+    .pi-desc {
       font-size: 12.5px;
       color: var(--muted);
-      margin-top: 2px;
+      margin-top: 3px;
       line-height: 1.4;
     }
 
-    .env-strip {
-      border-top: 1px solid var(--border);
-      background: var(--surface-subtle);
-      padding: 11px 22px;
-      display: flex;
-      align-items: center;
-      justify-content: space-between;
-      gap: 10px 22px;
-      flex-wrap: wrap;
-      font-size: 12px;
-      color: var(--muted);
-    }
-
-    .env-item {
+    .pi-status-mini {
       display: inline-flex;
       align-items: center;
       gap: 6px;
+      font-size: 11px;
+      font-weight: 600;
+      padding: 3px 9px;
+      border-radius: 999px;
+      background: var(--surface-subtle);
+      border: 1px solid var(--border);
+      color: var(--muted);
       white-space: nowrap;
     }
 
-    .env-label {
+    .pi-status-mini.ok {
+      color: var(--ok);
+      background: var(--ok-soft);
+      border-color: var(--ok-border);
+    }
+
+    .pi-status-mini.warn {
+      color: var(--warn);
+      background: var(--warn-soft);
+      border-color: var(--warn-border);
+    }
+
+    .tab-pi-icon {
+      width: 13px;
+      height: 13px;
+      flex-shrink: 0;
+      display: block;
+    }
+
+    .icon-btn.reset-btn {
       color: var(--muted);
     }
 
-    .env-val {
+    .icon-btn.reset-btn svg {
+      width: 13px;
+      height: 13px;
+      flex-shrink: 0;
+    }
+
+    .icon-btn.reset-btn:hover:not(:disabled) {
+      color: var(--err);
+      background: var(--err-soft);
+      border-color: var(--err-border);
+    }
+
+    .icon-btn.reset-btn.confirming {
+      color: var(--err);
+      background: var(--err-soft);
+      border-color: var(--err-border);
+      font-weight: 650;
+    }
+
+    .icon-btn.reset-btn:disabled {
+      opacity: 0.6;
+      cursor: wait;
+    }
+
+    .reset-notice {
+      display: none;
+      margin: 0 36px 24px;
+      padding: 10px 14px;
+      border-radius: 10px;
+      font-size: 12.5px;
+      line-height: 1.45;
+      background: var(--accent-soft);
+      border: 1px solid rgba(56, 189, 248, 0.28);
       color: var(--text-secondary);
+      text-align: center;
+    }
+
+    .reset-notice.show {
+      display: block;
+    }
+
+    /* ── Minimal Version Footer ────────────────────────────────────── */
+    .version-footer {
+      text-align: center;
       font-family: var(--mono);
       font-size: 11.5px;
-      font-weight: 500;
+      color: var(--muted);
+      opacity: 0.72;
+      padding: 4px 0 8px;
+      letter-spacing: 0.01em;
     }
 
     /* ── View Visibility ───────────────────────────────────────────── */
@@ -1125,9 +1215,11 @@
 
     /* ── Responsive ────────────────────────────────────────────────── */
     @media (max-width: 680px) {
-      .topbar { padding: 0 10px; gap: 8px; }
+      .topbar { padding: 0 10px; gap: 6px; }
       .brand-name, .host-tag, .hide-mobile { display: none; }
-      .tab { padding: 5px 9px; font-size: 12px; gap: 5px; }
+      .icon-btn.reset-btn .reset-label-idle { display: none; }
+      .icon-btn.reset-btn:not(.confirming) { width: 30px; padding: 0; justify-content: center; }
+      .tab { padding: 5px 8px; font-size: 12px; gap: 5px; }
       .agy-panel { padding: 18px 12px 24px; }
       .hero-body { padding: 34px 20px 28px; }
       .hero-title { font-size: 22px; }
@@ -1145,8 +1237,9 @@
       .action-group .btn-primary { flex: 1 1 100%; }
       .action-group .btn-secondary,
       .action-group .btn-signout { flex: 1 1 auto; }
-      .companion-row { padding: 14px 18px; }
-      .env-strip { padding: 10px 18px; }
+      .pi-header { padding: 16px 18px; }
+      .pi-header .btn-secondary { width: 100%; }
+      .reset-notice { margin: 0 18px 20px; }
       .setup-frame-wrap { height: 320px; }
       .inline-banner { margin: 0 18px 14px; }
       .user-email { max-width: 220px; }
@@ -1224,8 +1317,13 @@
           <span class="dot" id="dot-agy"></span>
         </button>
         <button class="tab" data-tab="pi" role="tab" aria-selected="false">
-          <span class="dot" id="dot-pi"></span>
+          <svg class="tab-pi-icon" viewBox="165 165 470 470" fill="none" aria-hidden="true">
+            <path fill="#F09082" d="M165.29 165.29H517.36V400H400V282.65H165.29Z"/>
+            <path fill="#4D9ABF" d="M165.29 282.65H282.65V400H400V517.36H282.65V634.72H165.29Z"/>
+            <path fill="#F1BE58" d="M517.36 400H634.72V634.72H517.36Z"/>
+          </svg>
           <span>PI WEB</span>
+          <span class="dot" id="dot-pi"></span>
         </button>
         <button class="tab" data-tab="terminal" role="tab" aria-selected="false">
           <span class="dot" id="dot-term"></span>
@@ -1234,6 +1332,13 @@
       </nav>
 
       <div class="actions">
+        <button class="icon-btn reset-btn" id="btn-reset-all" type="button" title="Reset onboarding &amp; sign-in state">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M3 12a9 9 0 1 0 3-6.7L3 8"/>
+            <path d="M3 3v5h5"/>
+          </svg>
+          <span class="reset-label-idle" id="btn-reset-all-label">Reset all</span>
+        </button>
         <button class="icon-btn hide-mobile" id="btn-popout" title="Open active workspace in a new tab">Pop out ↗</button>
         <button class="icon-btn square" id="btn-refresh" title="Refresh status" aria-label="Refresh status">↻</button>
       </div>
@@ -1296,6 +1401,10 @@
                 <p class="hero-footnote" id="hero-footnote">
                   Runs <code>agy login --no-browser</code> in an embedded sticky session &amp; auto-hides once connected.
                 </p>
+              </div>
+
+              <div class="reset-notice" id="agy-reset-notice">
+                Onboarding reset — signed out and cleared setup markers so you can walk through first-time setup again.
               </div>
 
               <div class="setup-drawer" id="agy-setup-drawer">
@@ -1402,25 +1511,36 @@
               </div>
             </div>
 
-            <!-- ── Secondary Workspace & Environment Strip ────────── -->
-            <div class="companion-card">
-              <div class="companion-row">
-                <div class="companion-info">
-                  <span class="dot" id="pi-card-dot"></span>
+            <!-- ── PI WEB Workspace Card ─────────────────────────── -->
+            <div class="pi-card" id="pi-workspace-card">
+              <div class="pi-header">
+                <div class="pi-identity">
+                  <div class="pi-emblem" id="pi-emblem" aria-hidden="true">
+                    <svg viewBox="165 165 470 470" fill="none" xmlns="http://www.w3.org/2000/svg">
+                      <path fill="#F09082" d="M165.29 165.29H517.36V400H400V282.65H165.29Z"/>
+                      <path fill="#4D9ABF" d="M165.29 282.65H282.65V400H400V517.36H282.65V634.72H165.29Z"/>
+                      <path fill="#F1BE58" d="M517.36 400H634.72V634.72H517.36Z"/>
+                    </svg>
+                  </div>
                   <div>
-                    <div class="companion-title">PI WEB · Secondary Workspace</div>
-                    <div class="companion-desc">Self-hosted multi-session web UI inside Ingress for Gemini, Anthropic, OpenAI, or local models.</div>
+                    <div class="pi-title-row">
+                      <span class="pi-title">PI WEB</span>
+                      <span class="pi-status-mini" id="pi-status-pill">
+                        <span class="dot" id="pi-card-dot"></span>
+                        <span id="pi-status-text">Checking…</span>
+                      </span>
+                    </div>
+                    <div class="pi-desc">Self-hosted multi-session web workspace for Pi Coding Agent.</div>
                   </div>
                 </div>
                 <button class="btn-secondary" id="btn-switch-pi" type="button">Open PI WEB →</button>
               </div>
-              <div class="env-strip">
-                <span class="env-item"><span class="env-label">HA MCP</span> <span class="env-val" id="ha-mcp-status">—</span></span>
-                <span class="env-item"><span class="env-label">Browser</span> <span class="env-val" id="browser-status">—</span></span>
-                <span class="env-item"><span class="env-label">Workdir</span> <span class="env-val" id="workdir-status">—</span></span>
-                <span class="env-item"><span class="env-label">CLI</span> <span class="env-val" id="cli-versions">—</span></span>
+              <div class="stats-strip hidden" id="pi-stats-strip" aria-label="PI WEB live statistics">
+                <!-- Populated dynamically with directly available PI WEB metrics -->
               </div>
             </div>
+
+            <footer class="version-footer" id="version-footer">Home Agent</footer>
 
           </div>
         </div>
@@ -1446,6 +1566,8 @@
         fastPollTimer: null,
         logoutConfirmUntil: 0,
         logoutConfirmTimer: null,
+        resetConfirmUntil: 0,
+        resetConfirmTimer: null,
       };
 
       const tabs = document.querySelectorAll(".tab");
@@ -1464,6 +1586,7 @@
       const signedInView = document.getElementById("agy-signed-in-view");
       const setupDrawer = document.getElementById("agy-setup-drawer");
       const doneNotice = document.getElementById("agy-done-notice");
+      const resetNotice = document.getElementById("agy-reset-notice");
       const errorBanner = document.getElementById("agy-error-banner");
       const errorText = document.getElementById("agy-error-text");
 
@@ -1474,9 +1597,14 @@
       const btnPause = document.getElementById("btn-agy-pause");
       const btnLogout = document.getElementById("btn-agy-logout");
       const btnLogoutLabel = document.getElementById("btn-agy-logout-label");
+      const btnResetAll = document.getElementById("btn-reset-all");
+      const btnResetAllLabel = document.getElementById("btn-reset-all-label");
+      const btnSwitchPi = document.getElementById("btn-switch-pi");
       const statsStrip = document.getElementById("agy-stats-strip");
+      const piStatsStrip = document.getElementById("pi-stats-strip");
       const presetButtons = document.querySelectorAll(".preset-btn");
       const presetDesc = document.getElementById("agy-preset-desc");
+      const versionFooter = document.getElementById("version-footer");
 
       const PRESET_DESCRIPTIONS = {
         "request-review": "Asks before running shell commands, web/MCP tools, or outside-workspace edits.",
@@ -1555,6 +1683,7 @@
       function openSetupDrawer() {
         state.setupOpen = true;
         doneNotice.classList.remove("show");
+        resetNotice.classList.remove("show");
         signedOutView.classList.add("setup-active");
         setupDrawer.classList.add("open");
         frames.setup.src = "terminal/?setup=" + Date.now();
@@ -1582,8 +1711,19 @@
         btnLogoutLabel.textContent = "Sign out";
       }
 
+      function resetResetAllConfirm() {
+        state.resetConfirmUntil = 0;
+        if (state.resetConfirmTimer) {
+          clearTimeout(state.resetConfirmTimer);
+          state.resetConfirmTimer = null;
+        }
+        btnResetAll.classList.remove("confirming");
+        btnResetAllLabel.textContent = "Reset all";
+      }
+
       async function launchOneClickSetup(forceLogin) {
         showError("");
+        resetNotice.classList.remove("show");
         btnSetup.disabled = true;
         const prevLabel = btnSetupLabel.textContent;
         btnSetupLabel.textContent = "Starting setup…";
@@ -1674,7 +1814,79 @@
         }
       }
 
-      function renderStats(agy) {
+      async function handleResetAllClick() {
+        const now = Date.now();
+        if (now > state.resetConfirmUntil) {
+          state.resetConfirmUntil = now + 5000;
+          btnResetAll.classList.add("confirming");
+          btnResetAllLabel.textContent = "Confirm reset?";
+          state.resetConfirmTimer = setTimeout(resetResetAllConfirm, 5000);
+          return;
+        }
+
+        resetResetAllConfirm();
+        showError("");
+        btnResetAll.disabled = true;
+        btnResetAllLabel.textContent = "Resetting…";
+        try {
+          const resp = await fetch("api/reset", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({}),
+          });
+          const data = await resp.json();
+          hideSetupDrawer(false);
+          doneNotice.classList.remove("show");
+          if (data.status) {
+            renderStatus(data.status);
+          }
+          selectTab("agy");
+          if (!data.ok && data.error) {
+            showError("Reset completed with warning: " + data.error);
+          } else {
+            resetNotice.classList.add("show");
+          }
+        } catch (err) {
+          console.error("Reset onboarding failed", err);
+          showError("Could not reach Home Agent to reset onboarding.");
+        } finally {
+          btnResetAll.disabled = false;
+          btnResetAllLabel.textContent = "Reset all";
+        }
+      }
+
+      function renderStatCells(container, items) {
+        if (!items || items.length === 0) {
+          container.classList.add("hidden");
+          container.innerHTML = "";
+          return;
+        }
+        container.innerHTML = "";
+        for (const item of items) {
+          const cell = document.createElement("div");
+          cell.className = "stat-cell";
+
+          const labelEl = document.createElement("div");
+          labelEl.className = "stat-label";
+          labelEl.textContent = item.label;
+
+          const valEl = document.createElement("div");
+          valEl.className = "stat-value";
+          valEl.textContent = item.value;
+
+          const subEl = document.createElement("div");
+          subEl.className = "stat-sub" + (item.attn ? " attn" : "");
+          subEl.textContent = item.sub;
+
+          cell.appendChild(labelEl);
+          cell.appendChild(valEl);
+          cell.appendChild(subEl);
+          container.appendChild(cell);
+        }
+        container.classList.remove("hidden");
+      }
+
+      function renderAgyStats(agy) {
         const stats = agy.stats || {};
         const items = [];
 
@@ -1721,35 +1933,85 @@
           });
         }
 
-        if (items.length === 0) {
-          statsStrip.classList.add("hidden");
-          statsStrip.innerHTML = "";
+        renderStatCells(statsStrip, items);
+      }
+
+      function renderPiStats(pi) {
+        const stats = pi.stats || {};
+        const piRunning = Boolean(pi.enabled) && pi.server === "running" && pi.sessiond === "running";
+        const pill = document.getElementById("pi-status-pill");
+        const pillText = document.getElementById("pi-status-text");
+
+        if (!pi.enabled) {
+          pill.className = "pi-status-mini";
+          pillText.textContent = "Disabled";
+          btnSwitchPi.disabled = true;
+          renderStatCells(piStatsStrip, []);
           return;
         }
 
-        statsStrip.innerHTML = "";
-        for (const item of items) {
-          const cell = document.createElement("div");
-          cell.className = "stat-cell";
-
-          const labelEl = document.createElement("div");
-          labelEl.className = "stat-label";
-          labelEl.textContent = item.label;
-
-          const valEl = document.createElement("div");
-          valEl.className = "stat-value";
-          valEl.textContent = item.value;
-
-          const subEl = document.createElement("div");
-          subEl.className = "stat-sub" + (item.attn ? " attn" : "");
-          subEl.textContent = item.sub;
-
-          cell.appendChild(labelEl);
-          cell.appendChild(valEl);
-          cell.appendChild(subEl);
-          statsStrip.appendChild(cell);
+        btnSwitchPi.disabled = false;
+        if (piRunning) {
+          pill.className = "pi-status-mini ok";
+          pillText.textContent = "Running";
+        } else {
+          pill.className = "pi-status-mini warn";
+          pillText.textContent = "Starting…";
         }
-        statsStrip.classList.remove("hidden");
+
+        const activeSessions = stats.sessions_active;
+        document.getElementById("pi-emblem").classList.toggle(
+          "busy",
+          typeof activeSessions === "number" && activeSessions > 0
+        );
+
+        const items = [];
+        if (typeof stats.sessions_active === "number") {
+          let sub = stats.sessions_active === 0 ? "All idle" : "Working now";
+          let attn = false;
+          if (typeof stats.sessions_waiting === "number" && stats.sessions_waiting > 0) {
+            sub = stats.sessions_waiting + " waiting on you";
+            attn = true;
+          } else if (typeof stats.sessions_unread === "number" && stats.sessions_unread > 0) {
+            sub = stats.sessions_unread + " unread";
+          }
+          items.push({
+            label: "Active Sessions",
+            value: String(stats.sessions_active),
+            sub,
+            attn,
+          });
+        }
+
+        if (typeof stats.sessions_total === "number") {
+          items.push({
+            label: "Saved Sessions",
+            value: String(stats.sessions_total),
+            sub: stats.sessions_total === 1 ? "session" : "sessions",
+            attn: false,
+          });
+        }
+
+        if (typeof stats.projects_total === "number") {
+          items.push({
+            label: "Projects",
+            value: String(stats.projects_total),
+            sub: stats.projects_total === 1 ? "workspace" : "workspaces",
+            attn: false,
+          });
+        }
+
+        const uptimeStr = formatUptime(stats.uptime_seconds);
+        if (uptimeStr) {
+          items.push({
+            label: "Server Uptime",
+            value: uptimeStr,
+            sub: "Ingress ready",
+            attn: false,
+          });
+        }
+
+        renderStatCells(piStatsStrip, items);
       }
 
       function renderStatus(data) {
@@ -1761,7 +2023,6 @@
         const pi = data.harnesses?.pi_web || {};
         const agy = data.harnesses?.antigravity || {};
         const term = data.harnesses?.terminal || {};
-        const browser = data.browser || {};
 
         const piLevel = !pi.enabled ? "" : (pi.server === "running" && pi.sessiond === "running" ? "ok" : "warn");
         setDot("dot-pi", piLevel);
@@ -1785,6 +2046,7 @@
         signedInView.classList.toggle("view-hidden", !signedIn);
 
         if (signedIn) {
+          resetNotice.classList.remove("show");
           const pill = document.getElementById("agy-status-pill");
           const pillText = document.getElementById("agy-status-text");
           if (isRunning) {
@@ -1826,17 +2088,19 @@
             hubBtn.style.display = "none";
           }
 
-          renderStats(agy);
+          renderAgyStats(agy);
           renderPreset(agy.permission_preset || "request-review");
         } else {
           resetLogoutConfirm();
         }
 
-        document.getElementById("ha-mcp-status").textContent = data.ha_mcp_enabled ? "enabled" : "off";
-        document.getElementById("browser-status").textContent = (browser.state || "unknown").replaceAll("_", " ");
-        document.getElementById("workdir-status").textContent = data.working_directory || "/homeassistant";
-        document.getElementById("cli-versions").textContent =
-          "agy " + (data.versions?.agy || "?") + " · pi " + (data.versions?.pi || "?");
+        renderPiStats(pi);
+
+        const appVer = (data.app_version || "").trim();
+        const verParts = ["Home Agent" + (appVer ? (appVer === "dev" ? " dev" : " v" + appVer.replace(/^v/, "")) : "")];
+        if (data.versions?.agy && data.versions.agy !== "unavailable") verParts.push("agy " + data.versions.agy);
+        if (data.versions?.pi && data.versions.pi !== "unavailable") verParts.push("pi " + data.versions.pi);
+        versionFooter.textContent = verParts.join(" · ");
 
         if (!state.activeTab) {
           if (data.default_ui === "terminal") selectTab("terminal");
@@ -1898,8 +2162,9 @@
       btnResume.addEventListener("click", () => toggleRemoteControl(true));
       btnPause.addEventListener("click", () => toggleRemoteControl(false));
       btnLogout.addEventListener("click", handleSignOutClick);
+      btnResetAll.addEventListener("click", handleResetAllClick);
       document.getElementById("btn-hide-setup").addEventListener("click", () => hideSetupDrawer(false));
-      document.getElementById("btn-switch-pi").addEventListener("click", () => selectTab("pi"));
+      btnSwitchPi.addEventListener("click", () => selectTab("pi"));
       document.getElementById("btn-refresh").addEventListener("click", refresh);
       document.getElementById("btn-popout").addEventListener("click", () => {
         if (state.activeTab === "pi") window.open("pi/", "_blank", "noopener");

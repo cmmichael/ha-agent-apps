@@ -230,6 +230,101 @@ class TestSupervisor(unittest.TestCase):
             with self.assertRaises(ValueError):
                 sup3.set_agy_permission_preset("invalid-mode")
 
+    def test_pi_web_stats_parsing_and_probe(self) -> None:
+        import http.server
+        import json
+        import threading
+        from supervisor import parse_pi_web_status, probe_pi_web_stats
+
+        self.assertEqual(
+            parse_pi_web_status(
+                {
+                    "sessions": {
+                        "s1": {"core:working": True},
+                        "s2": {"core:intervention-required": True, "core:unread": True},
+                        "s3": {"core:unread": True},
+                        "s4": {},
+                    }
+                }
+            ),
+            {"sessions_active": 2, "sessions_waiting": 1, "sessions_unread": 2},
+        )
+        self.assertIsNone(parse_pi_web_status("not-a-dict"))
+
+        class MockPiWeb(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                if self.path == "/api/status":
+                    payload = {"sessions": {"a": {"core:working": True}}}
+                elif self.path == "/api/projects":
+                    payload = [{"id": "p1"}, {"id": "p2"}]
+                else:
+                    self.send_response(404)
+                    self.end_headers()
+                    return
+                body = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), MockPiWeb)
+        port = srv.server_address[1]
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                pi_state = pathlib.Path(tmp) / "pi"
+                sess_dir = pi_state / "agent" / "sessions" / "homeassistant"
+                sess_dir.mkdir(parents=True)
+                (sess_dir / "one.jsonl").write_text("{}\n", encoding="utf-8")
+                (sess_dir / "two.jsonl").write_text("{}\n", encoding="utf-8")
+
+                stats = probe_pi_web_stats(pi_state, base_url=f"http://127.0.0.1:{port}")
+                self.assertEqual(stats["sessions_active"], 1)
+                self.assertEqual(stats["sessions_waiting"], 0)
+                self.assertEqual(stats["projects_total"], 2)
+                self.assertEqual(stats["sessions_total"], 2)
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_reset_onboarding_clears_state_markers_and_resets_preset(self) -> None:
+        import subprocess
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            paths = RuntimePaths(
+                home_dir=pathlib.Path(tmp) / "root",
+                data_dir=pathlib.Path(tmp) / "data",
+                run_dir=pathlib.Path(tmp) / "run",
+            )
+            paths.state_dir.mkdir(parents=True, exist_ok=True)
+            marker = paths.state_dir / "first-run-completed.json"
+            marker.write_text('{"completed": true}\n', encoding="utf-8")
+
+            sup = HomeAgentSupervisor(AppOptions(agy_permission_preset="request-review"), paths, pathlib.Path(tmp) / "nginx.conf")
+            sup.set_agy_permission_preset("turbo")
+            self.assertEqual(sup.agy_permission_preset, "turbo")
+            self.assertTrue((paths.state_dir / "agy-permission-preset.json").exists())
+
+            ok_proc = subprocess.CompletedProcess(args=["agy", "logout"], returncode=0, stdout="", stderr="")
+            signed_out_auth = {"signed_in": False, "account": "", "auth_method": ""}
+            with mock.patch("supervisor.subprocess.run", return_value=ok_proc), mock.patch(
+                "supervisor.probe_agy_auth", return_value=signed_out_auth
+            ):
+                res = sup.reset_onboarding()
+
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["reset"])
+            self.assertFalse(marker.exists())
+            self.assertFalse((paths.state_dir / "agy-permission-preset.json").exists())
+            self.assertFalse((paths.state_dir / "agy-remote-control.json").exists())
+            self.assertEqual(res["status"]["harnesses"]["antigravity"]["permission_preset"], "request-review")
+            self.assertFalse(res["status"]["harnesses"]["antigravity"]["remote_control_enabled"])
+
 
 if __name__ == "__main__":
     unittest.main()

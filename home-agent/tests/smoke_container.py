@@ -284,6 +284,23 @@ def main(argv: list[str]) -> int:
         ).stdout
         assert json.loads(reset_preset_raw)["permission_preset"] == "request-review", reset_preset_raw
 
+        # Verify PI WEB stats structure and POST /api/reset onboarding reset under AppArmor
+        assert "stats" in status["harnesses"]["pi_web"], status["harnesses"]["pi_web"]
+        exec_in_container(name, ["ha-first-run", "complete", "--notes", "pre-reset"])
+        reset_raw = exec_in_container(
+            name,
+            [
+                "curl", "-sf", "-X", "POST",
+                "-H", "Content-Type: application/json",
+                "-d", "{}",
+                "http://127.0.0.1:8099/api/reset",
+            ],
+        ).stdout
+        reset_resp = json.loads(reset_raw)
+        assert reset_resp["reset"] is True and reset_resp["ok"] is True, reset_resp
+        fr_after_reset = json.loads(exec_in_container(name, ["ha-first-run", "status", "--json"]).stdout)
+        assert fr_after_reset["completed"] is False, fr_after_reset
+
         print("[OK] Hardened Docker smoke test passed:")
         if args.apparmor:
             print(f"     AppArmor enforced: {args.apparmor} (enforce)")
