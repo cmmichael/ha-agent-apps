@@ -35,6 +35,7 @@ for _cand in (_LOCAL_LIB, _INSTALLED_LIB):
 
 from browser_discovery import probe_browser_status  # noqa: E402
 from config import AppOptions, load_options, read_json_safe, write_json_atomic  # noqa: E402
+from provision import RuntimePaths, resolve_agy_permission_preset  # noqa: E402
 
 DEFAULT_MARKER_PATH = pathlib.Path("/data/state/first-run-completed.json")
 DEFAULT_STATUS_API_URL = "http://127.0.0.1:8098/api/status"
@@ -42,6 +43,13 @@ DEFAULT_SUPERVISOR_URL = "http://supervisor"
 
 LOG_ERROR_RE = re.compile(r"\b(ERROR|WARNING)\s+\([^)]+\)\s+\[([^\]]+)\]")
 PERSONAL_ENTITY_PREFIXES = ("person.", "device_tracker.", "notify.mobile_app_")
+SENSITIVE_TRACKED_PATHS = (
+    "secrets.yaml",
+    ".storage/auth",
+    ".storage/core.config_entries",
+    ".storage/application_credentials",
+    ".storage/cloud",
+)
 
 
 def marker_path() -> pathlib.Path:
@@ -117,18 +125,65 @@ def _apparmor_profile() -> str:
 
 def _git_repo_info(work_dir: pathlib.Path) -> dict[str, Any]:
     if not work_dir.is_dir():
-        return {"exists": False, "is_git_repo": False, "hooks_path": "", "has_pre_commit_hook": False}
+        return {
+            "exists": False,
+            "is_git_repo": False,
+            "hooks_path": "",
+            "has_pre_commit_hook": False,
+            "tracks_sensitive_files": False,
+        }
     rc, _ = _run_quick(["git", "-C", str(work_dir), "rev-parse", "--is-inside-work-tree"])
     if rc != 0:
-        return {"exists": True, "is_git_repo": False, "hooks_path": "", "has_pre_commit_hook": False}
+        return {
+            "exists": True,
+            "is_git_repo": False,
+            "hooks_path": "",
+            "has_pre_commit_hook": False,
+            "tracks_sensitive_files": False,
+        }
     _, hooks_path = _run_quick(["git", "-C", str(work_dir), "config", "--local", "--get", "core.hooksPath"])
     has_default_hook = (work_dir / ".git" / "hooks" / "pre-commit").is_file()
+    tracked_rc, tracked_out = _run_quick(
+        ["git", "-C", str(work_dir), "ls-files", "--", *SENSITIVE_TRACKED_PATHS]
+    )
+    tracks_sensitive = tracked_rc == 0 and bool(tracked_out.strip())
     return {
         "exists": True,
         "is_git_repo": True,
         "hooks_path": hooks_path,
         "has_pre_commit_hook": bool(hooks_path or has_default_hook),
+        "tracks_sensitive_files": tracks_sensitive,
     }
+
+
+def _resolve_agy_remote_enabled(
+    options: AppOptions,
+    data_dir: pathlib.Path,
+    live_agy: dict[str, Any],
+) -> bool:
+    """Resolve effective Antigravity Remote Control state across live status, options, and UI state."""
+    if isinstance(live_agy.get("remote_control_enabled"), bool):
+        return bool(live_agy["remote_control_enabled"])
+    if str(live_agy.get("remote_control_state") or "").strip().lower() == "running":
+        return True
+    if options.enable_agy_remote_control:
+        return True
+    saved = read_json_safe(data_dir / "state" / "agy-remote-control.json", default={})
+    if isinstance(saved, dict) and isinstance(saved.get("enabled"), bool):
+        return bool(saved["enabled"])
+    return False
+
+
+def _resolve_agy_permission_preset(
+    options: AppOptions,
+    data_dir: pathlib.Path,
+    live_agy: dict[str, Any],
+) -> str:
+    """Resolve effective host-default Antigravity permission preset across live status and persisted state."""
+    live_preset = str(live_agy.get("permission_preset") or "").strip().lower()
+    if live_preset:
+        return live_preset
+    return resolve_agy_permission_preset(options, RuntimePaths(data_dir=data_dir))
 
 
 def collect_self_diag(
@@ -162,11 +217,19 @@ def collect_self_diag(
         rc, out = _run_quick(["pi", "--version"])
         pi_ver = out.splitlines()[0] if rc == 0 and out else "unavailable"
 
-    if status_api_ok and isinstance(live_status.get("harnesses", {}).get("antigravity"), dict):
-        agy_signed_in = bool(live_status["harnesses"]["antigravity"].get("signed_in"))
+    live_agy = (
+        live_status.get("harnesses", {}).get("antigravity", {})
+        if status_api_ok and isinstance(live_status.get("harnesses", {}).get("antigravity"), dict)
+        else {}
+    )
+    if live_agy:
+        agy_signed_in = bool(live_agy.get("signed_in"))
     else:
         rc, _ = _run_quick(["agy", "login", "--status"])
         agy_signed_in = rc == 0
+
+    agy_remote_enabled = _resolve_agy_remote_enabled(options, data_dir, live_agy)
+    agy_permission_preset = _resolve_agy_permission_preset(options, data_dir, live_agy)
 
     gh_rc, _ = _run_quick(["gh", "auth", "status"])
     gh_authenticated = gh_rc == 0
@@ -206,8 +269,9 @@ def collect_self_diag(
                 "version": agy_ver,
                 "signed_in": agy_signed_in,
                 "default_mode": options.agy_default_mode,
-                "remote_control_enabled": options.enable_agy_remote_control,
-                "remote_control_state": live_status.get("harnesses", {}).get("antigravity", {}).get("remote_control_state", "unknown"),
+                "permission_preset": agy_permission_preset,
+                "remote_control_enabled": agy_remote_enabled,
+                "remote_control_state": live_agy.get("remote_control_state", "unknown"),
                 "remote_name": options.agy_remote_name or platform.node(),
                 "hub_enabled": options.enable_agy_hub,
                 "public_hygiene_hook": isinstance(agy_hooks, dict) and "public-hygiene-gate" in agy_hooks,
@@ -266,6 +330,7 @@ def collect_hass_diag(
         "supervisor": {},
         "host": {},
         "resolution": {"issues": [], "unhealthy": [], "unsupported": []},
+        "backups": {},
         "apps": {"total": 0, "updates_available": [], "playwright_browser_installed": False},
         "entities": {
             "total": 0,
@@ -362,6 +427,40 @@ def collect_hass_diag(
             "unhealthy": list(res_info.get("unhealthy") or []),
             "unsupported": list(res_info.get("unsupported") or []),
         }
+    except Exception:
+        pass
+
+    # 2b. Aggregate backup summary (counts + timestamps only — never names, slugs, or locations)
+    try:
+        backups_data = _http_get_json(f"{sup_url}/backups", token=tok).get("data", {})
+        backups_list = backups_data.get("backups") or []
+        if isinstance(backups_list, list):
+            full_count = 0
+            partial_count = 0
+            full_dates: list[str] = []
+            partial_dates: list[str] = []
+            for item in backups_list:
+                if not isinstance(item, dict):
+                    continue
+                btype = str(item.get("type") or "").strip().lower()
+                bdate = str(item.get("date") or "").strip()
+                if btype == "full":
+                    full_count += 1
+                    if bdate:
+                        full_dates.append(bdate)
+                elif btype == "partial":
+                    partial_count += 1
+                    if bdate:
+                        partial_dates.append(bdate)
+            full_dates.sort()
+            partial_dates.sort()
+            result["backups"] = {
+                "total": len(backups_list),
+                "full_count": full_count,
+                "partial_count": partial_count,
+                "latest_full_date": full_dates[-1] if full_dates else None,
+                "latest_partial_date": partial_dates[-1] if partial_dates else None,
+            }
     except Exception:
         pass
 
@@ -478,14 +577,15 @@ def build_remote_setup_summary(self_diag: dict[str, Any], hass_diag: dict[str, A
             "signed_in": agy["signed_in"],
             "state": agy["remote_control_state"],
             "default_mode": agy["default_mode"],
+            "permission_preset": agy.get("permission_preset", "request-review"),
             "machine_name": agy["remote_name"],
             "next_step": (
                 "Ready — open https://antigravity.google.com or Antigravity Mobile to connect."
                 if agy["remote_control_enabled"] and agy["signed_in"]
                 else (
-                    "Open the Terminal tab and run `agy login --no-browser` to link your Google Account."
+                    "Click 'Sign in to Antigravity' in the Home Agent sidebar (or run `agy login --no-browser` in Terminal) to link your Google Account."
                     if agy["remote_control_enabled"]
-                    else "Opt-in: set `enable_agy_remote_control: true` in Home Agent Configuration, restart, then run `agy login --no-browser` in Terminal."
+                    else "Opt-in: click 'Sign in to Antigravity' in the Home Agent sidebar (or set `enable_agy_remote_control: true` in Home Agent Configuration)."
                 )
             ),
         },
@@ -507,13 +607,20 @@ def build_suggestions(self_diag: dict[str, Any], hass_diag: dict[str, Any], remo
     # High-priority Home Assistant health findings
     sup = hass_diag.get("supervisor") or {}
     res = hass_diag.get("resolution") or {}
+    backups = hass_diag.get("backups") or {}
     if sup.get("healthy") is False or res.get("issues"):
-        count = len(res.get("issues") or [])
+        issues = res.get("issues") or []
+        count = len(issues)
+        detail = "Supervisor reported active health or resolution issues that should be inspected before making config changes."
+        issue_types = {str(i.get("type") or "") for i in issues if isinstance(i, dict)}
+        if "no_current_backup" in issue_types and backups.get("partial_count"):
+            latest_partial = backups.get("latest_partial_date") or "unknown date"
+            detail += f" Note: {backups['partial_count']} partial backup(s) exist (latest: {latest_partial}), but Supervisor requires a recent full backup."
         suggestions.append({
             "priority": "high",
             "category": "hass",
             "title": f"Review {count or 'active'} Home Assistant Supervisor resolution issue(s)",
-            "detail": "Supervisor reported active health or resolution issues that should be inspected before making config changes.",
+            "detail": detail,
             "next_step": "Run `ha resolution info` and inspect the reported items with the user.",
         })
 
@@ -527,16 +634,24 @@ def build_suggestions(self_diag: dict[str, Any], hass_diag: dict[str, Any], remo
         })
 
     # Remote access onboarding
-    if not remote["pi_web_over_ingress"]["provider_auth_ready"]:
+    agy_ready = bool(
+        remote["antigravity_remote_control"]["enabled"]
+        and remote["antigravity_remote_control"]["signed_in"]
+    )
+    if remote["pi_web_over_ingress"]["enabled"] and not remote["pi_web_over_ingress"]["provider_auth_ready"]:
         suggestions.append({
-            "priority": "high",
+            "priority": "low" if agy_ready else "high",
             "category": "remote",
-            "title": "Configure a model provider for Pi / PI WEB",
+            "title": (
+                "Configure a model provider for Pi / PI WEB (optional secondary workspace)"
+                if agy_ready
+                else "Configure a model provider for Pi / PI WEB"
+            ),
             "detail": "No Gemini API key or Pi OAuth credential was detected yet.",
-            "next_step": "Add `gemini_api_key` in Home Agent Configuration (or run `pi` -> `/login` in Terminal) to start multi-session chats in PI WEB.",
+            "next_step": "Add `gemini_api_key` in Home Agent Configuration (or run `pi` -> `/login` in Terminal) if you want to use PI WEB.",
         })
 
-    if not remote["antigravity_remote_control"]["enabled"] or not remote["antigravity_remote_control"]["signed_in"]:
+    if not agy_ready:
         suggestions.append({
             "priority": "medium",
             "category": "remote",
@@ -567,13 +682,32 @@ def build_suggestions(self_diag: dict[str, Any], hass_diag: dict[str, Any], remo
             "next_step": "Offer to initialize a local Git repo with a safe `.gitignore` and enable `ha-git-guard install /homeassistant`.",
         })
     elif not git_info.get("has_pre_commit_hook"):
-        suggestions.append({
-            "priority": "medium",
-            "category": "workflow",
-            "title": "Enable ha-git-guard pre-commit protection",
-            "detail": "/homeassistant is a Git repo without an active pre-commit hook.",
-            "next_step": "Run `ha-git-guard install /homeassistant` to block secrets and YAML/JSON syntax errors before commits.",
-        })
+        if git_info.get("tracks_sensitive_files"):
+            suggestions.append({
+                "priority": "low",
+                "category": "workflow",
+                "title": "Review Git secret-tracking before enabling ha-git-guard",
+                "detail": (
+                    "/homeassistant is a Git repo that already tracks sensitive or runtime storage files "
+                    "(common for private full-config backups). Installing `ha-git-guard` will block future "
+                    "commits touching those tracked files and sets a container-local `core.hooksPath`."
+                ),
+                "next_step": (
+                    "Confirm whether secrets/storage are intentionally tracked in a private backup repo "
+                    "(skip `ha-git-guard`) or should be untracked before running `ha-git-guard install /homeassistant`."
+                ),
+            })
+        else:
+            suggestions.append({
+                "priority": "medium",
+                "category": "workflow",
+                "title": "Enable ha-git-guard pre-commit protection",
+                "detail": (
+                    "/homeassistant is a Git repo without an active pre-commit hook "
+                    "(note: `ha-git-guard` sets a container-local `core.hooksPath`)."
+                ),
+                "next_step": "Run `ha-git-guard install /homeassistant` to block secrets and YAML/JSON syntax errors before commits.",
+            })
 
     # Home Assistant operational cleanup suggestions
     ents = hass_diag.get("entities") or {}
@@ -627,10 +761,10 @@ def run_agy_session_start() -> int:
             return 0
         msg = (
             "First-run onboarding has not been completed on this Home Agent instance yet "
-            f"({marker_path()} is absent). Load and follow the `first-run` skill to run "
-            "`ha-first-run diag --json`, guide the user through remote setup (PI WEB, "
-            "Antigravity Remote Control, Playwright Browser), summarize the self and Home Assistant "
-            "diagnostics with initial suggestions, and run `ha-first-run complete` once reviewed."
+            f"({marker_path()} is absent). Answer the user's actual request first, then load and "
+            "follow the `first-run` skill: run `ha-first-run diag --json`, share a concise self + "
+            "Home Assistant diagnostic summary, skip setup walkthroughs for harnesses already active, "
+            "offer concrete next steps, and run `ha-first-run complete` once reviewed or skipped."
         )
         print(json.dumps({"injectSteps": [{"systemMessage": {"systemMessage": msg}}]}))
         return 0
@@ -640,8 +774,12 @@ def run_agy_session_start() -> int:
 
 
 def cmd_diag(args: argparse.Namespace) -> int:
-    opts = load_options()
-    self_diag = collect_self_diag(opts) if args.section in ("all", "self", "remote") else {}
+    raw_opts_path = os.environ.get("HOME_AGENT_OPTIONS_PATH", "").strip()
+    opts = load_options(pathlib.Path(raw_opts_path)) if raw_opts_path else load_options()
+    raw_data_dir = os.environ.get("HOME_AGENT_DATA_DIR", "").strip()
+    data_dir = pathlib.Path(raw_data_dir) if raw_data_dir else pathlib.Path("/data")
+
+    self_diag = collect_self_diag(opts, data_dir=data_dir) if args.section in ("all", "self", "remote") else {}
     hass_diag = collect_hass_diag(opts) if args.section in ("all", "hass", "remote") else {}
     remote = build_remote_setup_summary(self_diag, hass_diag) if args.section in ("all", "remote") else {}
     suggestions = build_suggestions(self_diag, hass_diag, remote) if args.section == "all" else []

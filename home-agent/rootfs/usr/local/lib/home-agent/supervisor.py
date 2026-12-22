@@ -1185,11 +1185,12 @@ class HomeAgentSupervisor:
                 time.sleep(1.0)
 
         LOG.info(
-            "Home Agent ready (host=%s, default_ui=%s, pi_web=%s, agy_rc=%s, agy_hub=%s)",
+            "Home Agent ready (host=%s, default_ui=%s, pi_web=%s, agy_rc=%s, agy_preset=%s, agy_hub=%s)",
             self.hostname,
             self.options.default_ui,
             self.options.enable_pi_web,
-            self.options.enable_agy_remote_control,
+            self.agy_remote_enabled,
+            self.agy_permission_preset,
             self.options.enable_agy_hub,
         )
 

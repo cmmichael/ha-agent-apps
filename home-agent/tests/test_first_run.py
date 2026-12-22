@@ -23,8 +23,27 @@ SKILL_MD = ROOTFS / "usr/local/share/home-agent/skills/first-run/SKILL.md"
 class _MockEnvServers:
     """In-process mock Home Agent /api/status + Home Assistant Supervisor/Core API."""
 
-    def __init__(self, expected_token: str) -> None:
+    def __init__(
+        self,
+        expected_token: str,
+        *,
+        agy_status: dict[str, Any] | None = None,
+        resolution_issues: list[dict[str, Any]] | None = None,
+        backups: list[dict[str, Any]] | None = None,
+    ) -> None:
         self.expected_token = expected_token
+        self.agy_status = agy_status or {
+            "signed_in": False,
+            "remote_control_enabled": False,
+            "remote_control_state": "disabled",
+            "permission_preset": "request-review",
+        }
+        self.resolution_issues = (
+            resolution_issues
+            if resolution_issues is not None
+            else [{"type": "free_space", "context": "system", "reference": None}]
+        )
+        self.backups = backups if backups is not None else []
         self._srv: http.server.ThreadingHTTPServer | None = None
         self.port = 0
 
@@ -47,7 +66,7 @@ class _MockEnvServers:
                         "versions": {"agy": "1.6.1", "pi": "1.11.0"},
                         "harnesses": {
                             "pi_web": {"enabled": True, "sessiond": "running", "server": "running"},
-                            "antigravity": {"signed_in": False, "remote_control_enabled": False, "remote_control_state": "disabled"},
+                            "antigravity": dict(outer.agy_status),
                             "terminal": {"state": "running", "persistence": True},
                         },
                         "browser": {"state": "not_installed", "slug": None, "endpoint": "", "version": ""},
@@ -73,7 +92,9 @@ class _MockEnvServers:
                 elif self.path == "/host/info":
                     self._send_json({"data": {"operating_system": "Home Assistant OS 16.0", "chassis": "embedded", "disk_used": 12.4, "disk_free": 44.2}})
                 elif self.path == "/resolution/info":
-                    self._send_json({"data": {"issues": [{"type": "free_space", "context": "system", "reference": None}], "unhealthy": ["setup"], "unsupported": []}})
+                    self._send_json({"data": {"issues": outer.resolution_issues, "unhealthy": ["setup"], "unsupported": []}})
+                elif self.path == "/backups":
+                    self._send_json({"data": {"backups": outer.backups}})
                 elif self.path == "/addons":
                     self._send_json({"data": {"addons": [{"slug": "local_home-agent", "name": "Home Agent", "update_available": False}]}})
                 elif self.path == "/core/api/states":
@@ -180,7 +201,9 @@ class TestFirstRun(unittest.TestCase):
             self.assertEqual(hook1.returncode, 0)
             payload1 = json.loads(hook1.stdout)
             self.assertIn("injectSteps", payload1)
-            self.assertIn("first-run", payload1["injectSteps"][0]["systemMessage"]["systemMessage"])
+            msg1 = payload1["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("first-run", msg1)
+            self.assertIn("Answer the user's actual request first", msg1)
 
             # Mark complete
             done = self._run_cli("complete", "--notes", "reviewed", env=env)
@@ -198,6 +221,164 @@ class TestFirstRun(unittest.TestCase):
             self.assertFalse(marker.is_file())
             hook3 = self._run_cli("--agy-session-start", env=env)
             self.assertIn("injectSteps", json.loads(hook3.stdout))
+
+    def test_diag_honors_live_ui_remote_control_and_permission_preset(self) -> None:
+        secret_sup = "sup-token-live-ui-rc-123"
+        live_agy = {
+            "signed_in": True,
+            "remote_control_enabled": True,
+            "remote_control_state": "running",
+            "permission_preset": "turbo",
+        }
+        with tempfile.TemporaryDirectory() as tmp, _MockEnvServers(secret_sup, agy_status=live_agy) as srv:
+            tmp_path = pathlib.Path(tmp)
+            opts_path = tmp_path / "options.json"
+            opts_path.write_text(
+                json.dumps({
+                    "working_directory": str(tmp_path / "ha"),
+                    "enable_agy_remote_control": False,
+                    "agy_permission_preset": "request-review",
+                }),
+                encoding="utf-8",
+            )
+            env = {
+                "HOME": tmp,
+                "HOME_AGENT_DATA_DIR": str(tmp_path / "data"),
+                "HOME_AGENT_OPTIONS_PATH": str(opts_path),
+                "HOME_AGENT_FIRST_RUN_MARKER": str(tmp_path / "marker.json"),
+                "HOME_AGENT_STATUS_API_URL": f"http://127.0.0.1:{srv.port}/api/status",
+                "HA_SUPERVISOR_URL": f"http://127.0.0.1:{srv.port}",
+                "SUPERVISOR_TOKEN": secret_sup,
+                "GEMINI_API_KEY": "",
+            }
+            res = self._run_cli("diag", "--json", env=env)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            data = json.loads(res.stdout)
+
+            agy_self = data["self"]["harnesses"]["agy"]
+            self.assertTrue(agy_self["remote_control_enabled"])
+            self.assertEqual(agy_self["remote_control_state"], "running")
+            self.assertEqual(agy_self["permission_preset"], "turbo")
+
+            agy_remote = data["remote_setup"]["antigravity_remote_control"]
+            self.assertTrue(agy_remote["enabled"])
+            self.assertTrue(agy_remote["signed_in"])
+            self.assertEqual(agy_remote["permission_preset"], "turbo")
+            self.assertIn("Ready", agy_remote["next_step"])
+
+            suggestions = data["suggestions"]
+            self.assertFalse(
+                any("Set up Antigravity Remote Control" in s["title"] for s in suggestions),
+                "Should not suggest opting in when Antigravity Remote Control is already active",
+            )
+            pi_sugs = [s for s in suggestions if "Pi / PI WEB" in s["title"]]
+            self.assertEqual(len(pi_sugs), 1)
+            self.assertEqual(pi_sugs[0]["priority"], "low")
+
+    def test_diag_falls_back_to_persisted_runtime_state_files(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = pathlib.Path(tmp)
+            data_dir = tmp_path / "data"
+            state_dir = data_dir / "state"
+            state_dir.mkdir(parents=True)
+            (state_dir / "agy-remote-control.json").write_text(json.dumps({"enabled": True}), encoding="utf-8")
+            (state_dir / "agy-permission-preset.json").write_text(
+                json.dumps({"preset": "auto", "base_option": "request-review"}),
+                encoding="utf-8",
+            )
+            opts_path = tmp_path / "options.json"
+            opts_path.write_text(
+                json.dumps({
+                    "working_directory": str(tmp_path / "ha"),
+                    "enable_agy_remote_control": False,
+                    "agy_permission_preset": "request-review",
+                }),
+                encoding="utf-8",
+            )
+            env = {
+                "HOME": tmp,
+                "HOME_AGENT_DATA_DIR": str(data_dir),
+                "HOME_AGENT_OPTIONS_PATH": str(opts_path),
+                "HOME_AGENT_FIRST_RUN_MARKER": str(tmp_path / "marker.json"),
+                "HOME_AGENT_STATUS_API_URL": "http://127.0.0.1:1/api/status",
+                "SUPERVISOR_TOKEN": "",
+            }
+            res = self._run_cli("diag", "--section", "self", "--json", env=env)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            data = json.loads(res.stdout)
+            self.assertFalse(data["self"]["status_api_reachable"])
+            self.assertTrue(data["self"]["harnesses"]["agy"]["remote_control_enabled"])
+            self.assertEqual(data["self"]["harnesses"]["agy"]["permission_preset"], "auto")
+
+    def test_diag_detects_tracked_sensitive_files_and_summarizes_backups_safely(self) -> None:
+        secret_sup = "sup-token-backup-git-456"
+        fake_backups = [
+            {
+                "slug": "deadbeef01",
+                "name": "Private Backup Name Should Never Leak",
+                "type": "partial",
+                "date": "2026-12-21T12:00:00+00:00",
+                "locations": ["nas_private_share"],
+            },
+            {
+                "slug": "deadbeef02",
+                "name": "Old Full Backup Should Never Leak",
+                "type": "full",
+                "date": "2026-09-15T02:00:00+00:00",
+                "locations": [None],
+            },
+        ]
+        issues = [{"type": "no_current_backup", "context": "system", "reference": None}]
+
+        with tempfile.TemporaryDirectory() as tmp, _MockEnvServers(
+            secret_sup, resolution_issues=issues, backups=fake_backups
+        ) as srv:
+            tmp_path = pathlib.Path(tmp)
+            repo_dir = tmp_path / "ha"
+            repo_dir.mkdir()
+            subprocess.run(["git", "-C", str(repo_dir), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo_dir), "config", "user.email", "test@example.com"], check=True)
+            subprocess.run(["git", "-C", str(repo_dir), "config", "user.name", "Test User"], check=True)
+            (repo_dir / "secrets.yaml").write_text("demo_key: synthetic-never-print-value\n", encoding="utf-8")
+            subprocess.run(["git", "-C", str(repo_dir), "add", "secrets.yaml"], check=True)
+            subprocess.run(["git", "-C", str(repo_dir), "commit", "-q", "-m", "initial"], check=True)
+
+            opts_path = tmp_path / "options.json"
+            opts_path.write_text(json.dumps({"working_directory": str(repo_dir)}), encoding="utf-8")
+
+            env = {
+                "HOME": tmp,
+                "HOME_AGENT_DATA_DIR": str(tmp_path / "data"),
+                "HOME_AGENT_OPTIONS_PATH": str(opts_path),
+                "HOME_AGENT_FIRST_RUN_MARKER": str(tmp_path / "marker.json"),
+                "HOME_AGENT_STATUS_API_URL": f"http://127.0.0.1:{srv.port}/api/status",
+                "HA_SUPERVISOR_URL": f"http://127.0.0.1:{srv.port}",
+                "SUPERVISOR_TOKEN": secret_sup,
+            }
+            res = self._run_cli("diag", "--json", env=env)
+            self.assertEqual(res.returncode, 0, res.stderr)
+            self.assertNotIn("Private Backup Name Should Never Leak", res.stdout)
+            self.assertNotIn("nas_private_share", res.stdout)
+            self.assertNotIn("deadbeef01", res.stdout)
+            self.assertNotIn("synthetic-never-print-value", res.stdout)
+
+            data = json.loads(res.stdout)
+            self.assertTrue(data["self"]["workspace"]["git"]["tracks_sensitive_files"])
+            backups = data["home_assistant"]["backups"]
+            self.assertEqual(backups["total"], 2)
+            self.assertEqual(backups["full_count"], 1)
+            self.assertEqual(backups["partial_count"], 1)
+            self.assertEqual(backups["latest_full_date"], "2026-09-15T02:00:00+00:00")
+            self.assertEqual(backups["latest_partial_date"], "2026-12-21T12:00:00+00:00")
+
+            git_sugs = [s for s in data["suggestions"] if "ha-git-guard" in s["title"]]
+            self.assertEqual(len(git_sugs), 1)
+            self.assertEqual(git_sugs[0]["priority"], "low")
+            self.assertIn("tracks sensitive", git_sugs[0]["detail"])
+
+            res_sugs = [s for s in data["suggestions"] if "resolution" in s["title"].lower()]
+            self.assertEqual(len(res_sugs), 1)
+            self.assertIn("1 partial backup(s) exist", res_sugs[0]["detail"])
 
 
 if __name__ == "__main__":
