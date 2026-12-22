@@ -2,6 +2,12 @@
 set -euo pipefail
 
 # Runtime launcher for optional @playwright/mcp server (off by default).
-# Resolves (and starts on demand) the external Playwright Browser CDP endpoint at call time.
+# Resolves (and starts on demand) the external Playwright Browser CDP endpoint at call time,
+# and forwards the configured host allowlist unless external browsing was explicitly enabled.
 ENDPOINT="$(/usr/local/bin/ha-browser discover --start --print-endpoint)"
+ALLOWED_ORIGINS="$(/usr/local/bin/ha-browser allowed-origins)"
+
+if [[ -n "${ALLOWED_ORIGINS}" ]]; then
+    exec playwright-mcp --cdp-endpoint "${ENDPOINT}" --allowed-origins "${ALLOWED_ORIGINS}" "$@"
+fi
 exec playwright-mcp --cdp-endpoint "${ENDPOINT}" "$@"

@@ -74,7 +74,7 @@ class UrlPolicy:
             return True, ""
 
         parsed = urllib.parse.urlparse(cleaned)
-        if parsed.scheme not in ("http", "https"):
+        if parsed.scheme not in ("http", "https", "ws", "wss"):
             return False, f"Disallowed URL scheme '{parsed.scheme or 'none'}' in '{url}'"
 
         host = (parsed.hostname or "").lower()
@@ -94,7 +94,7 @@ class UrlPolicy:
 
         return (
             False,
-            f"Navigation to host '{host}' is blocked by default allowlist (M8). "
+            f"Navigation or request to host '{host}' is blocked by default allowlist (M8). "
             "Add it to `browser_allowed_hosts` in Home Agent Configuration, pass `--allow-host`, "
             "or explicitly opt in with `browser_allow_external: true` / `--allow-external`.",
         )
@@ -103,6 +103,69 @@ class UrlPolicy:
         ok, reason = self.check_url(url)
         if not ok:
             raise NavigationBlockedError(reason)
+
+    def to_playwright_allowed_origins(self) -> str:
+        """Format semicolon-separated origins list for `@playwright/mcp --allowed-origins`."""
+        origins: list[str] = []
+        for host in sorted(self.allowed_hosts):
+            h = f"[{host}]" if ":" in host and not host.startswith("[") else host
+            origins.append(f"http://{h}:*")
+            origins.append(f"https://{h}:*")
+        return ";".join(origins)
+
+    def build_ws_guard_script(self) -> str:
+        """Return JS injected on new documents to enforce the host allowlist on WebSocket/EventSource."""
+        allowed_list = sorted(self.allowed_hosts)
+        return f"""
+(() => {{
+  const ALLOWED = {json.dumps(allowed_list)};
+  const isAllowedUrl = (raw) => {{
+    try {{
+      const u = new URL(String(raw), window.location.href);
+      const host = (u.hostname || "").toLowerCase();
+      for (const a of ALLOWED) {{
+        if (a.startsWith("*.")) {{
+          const suffix = a.slice(1);
+          if (host.endsWith(suffix) && host.length > suffix.length) return true;
+        }} else if (host === a) {{
+          return true;
+        }}
+      }}
+      return false;
+    }} catch (_e) {{
+      return false;
+    }}
+  }};
+  const OrigWS = window.WebSocket;
+  if (OrigWS) {{
+    class GuardedWebSocket extends OrigWS {{
+      constructor(url, protocols) {{
+        if (!isAllowedUrl(url)) {{
+          throw new DOMException("WebSocket blocked by ha-browser host allowlist: " + url, "SecurityError");
+        }}
+        if (protocols !== undefined) {{
+          super(url, protocols);
+        }} else {{
+          super(url);
+        }}
+      }}
+    }}
+    window.WebSocket = GuardedWebSocket;
+  }}
+  const OrigES = window.EventSource;
+  if (OrigES) {{
+    class GuardedEventSource extends OrigES {{
+      constructor(url, init) {{
+        if (!isAllowedUrl(url)) {{
+          throw new DOMException("EventSource blocked by ha-browser host allowlist: " + url, "SecurityError");
+        }}
+        super(url, init);
+      }}
+    }}
+    window.EventSource = GuardedEventSource;
+  }}
+}})();
+"""
 
 
 def _cdp_http(host: str, port: int, path: str, *, method: str = "GET", timeout: float = 10.0) -> Any:
@@ -279,6 +342,7 @@ class CDPWebSocketClient:
         self.port = port
         self._sock = socket.create_connection((host, port), timeout=connect_timeout)
         self._buf = bytearray()
+        self._fragments: list[bytes] = []
         self._next_id = 0
         self._event_handlers: list[Callable[[str, dict[str, Any]], None]] = []
         self._handshake(host, port, path)
@@ -312,19 +376,55 @@ class CDPWebSocketClient:
     def on_event(self, handler: Callable[[str, dict[str, Any]], None]) -> None:
         self._event_handlers.append(handler)
 
-    def _read_exact(self, count: int, deadline: float) -> bytes:
-        while len(self._buf) < count:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                raise TimeoutError("Timed out waiting for CDP response")
-            self._sock.settimeout(max(0.05, remaining))
-            chunk = self._sock.recv(max(65536, count - len(self._buf)))
-            if not chunk:
-                raise CDPError("CDP WebSocket closed by browser")
-            self._buf.extend(chunk)
-        out = bytes(self._buf[:count])
-        del self._buf[:count]
-        return out
+    def _fill_buf(self, deadline: float) -> None:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError("Timed out waiting for CDP response")
+        self._sock.settimeout(max(0.05, remaining))
+        chunk = self._sock.recv(65536)
+        if not chunk:
+            raise CDPError("CDP WebSocket closed by browser")
+        self._buf.extend(chunk)
+
+    def _try_pop_frame(self) -> tuple[bool, int, bytes] | None:
+        """Non-destructively inspect self._buf; consume only when a complete frame is buffered."""
+        buf = self._buf
+        if len(buf) < 2:
+            return None
+        b1, b2 = buf[0], buf[1]
+        fin = bool(b1 & 0x80)
+        opcode = b1 & 0x0F
+        masked = bool(b2 & 0x80)
+        length = b2 & 0x7F
+        offset = 2
+
+        if length == 126:
+            if len(buf) < offset + 2:
+                return None
+            length = struct.unpack("!H", buf[offset : offset + 2])[0]
+            offset += 2
+        elif length == 127:
+            if len(buf) < offset + 8:
+                return None
+            length = struct.unpack("!Q", buf[offset : offset + 8])[0]
+            offset += 8
+
+        mask_key = b""
+        if masked:
+            if len(buf) < offset + 4:
+                return None
+            mask_key = bytes(buf[offset : offset + 4])
+            offset += 4
+
+        frame_end = offset + length
+        if len(buf) < frame_end:
+            return None
+
+        payload = bytes(buf[offset:frame_end])
+        del buf[:frame_end]
+        if masked:
+            payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
+        return fin, opcode, payload
 
     def _send_frame(self, payload: bytes, opcode: int = 0x1) -> None:
         mask = os.urandom(4)
@@ -343,21 +443,12 @@ class CDPWebSocketClient:
         self._sock.sendall(bytes(header) + masked)
 
     def _recv_message(self, deadline: float) -> dict[str, Any]:
-        fragments: list[bytes] = []
         while True:
-            b1, b2 = self._read_exact(2, deadline)
-            fin = bool(b1 & 0x80)
-            opcode = b1 & 0x0F
-            masked = bool(b2 & 0x80)
-            length = b2 & 0x7F
-            if length == 126:
-                length = struct.unpack("!H", self._read_exact(2, deadline))[0]
-            elif length == 127:
-                length = struct.unpack("!Q", self._read_exact(8, deadline))[0]
-            mask_key = self._read_exact(4, deadline) if masked else b""
-            payload = self._read_exact(length, deadline)
-            if masked:
-                payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
+            frame = self._try_pop_frame()
+            if frame is None:
+                self._fill_buf(deadline)
+                continue
+            fin, opcode, payload = frame
 
             if opcode == 0x8:
                 raise CDPError("CDP target closed WebSocket connection")
@@ -367,9 +458,11 @@ class CDPWebSocketClient:
             if opcode == 0xA:
                 continue
             if opcode in (0x0, 0x1, 0x2):
-                fragments.append(payload)
+                self._fragments.append(payload)
                 if fin:
-                    return json.loads(b"".join(fragments).decode("utf-8"))
+                    raw = b"".join(self._fragments).decode("utf-8")
+                    self._fragments.clear()
+                    return json.loads(raw)
 
     def send(self, method: str, params: dict[str, Any] | None = None, *, timeout: float = 30.0) -> dict[str, Any]:
         self._next_id += 1

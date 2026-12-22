@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import pathlib
+import re
 import sys
 from typing import Any
 
@@ -11,6 +12,10 @@ import yaml
 
 REQUIRED_CONFIG_KEYS = ("name", "version", "slug", "description", "arch")
 SUPPORTED_ARCHES = {"amd64", "aarch64", "armv7", "armhf", "i386"}
+# Mirrors home-assistant/supervisor/supervisor/apps/validate.py RE_DOCKER_IMAGE_BUILD
+SUPERVISOR_RE_DOCKER_IMAGE_BUILD = re.compile(
+    r"^([a-zA-Z\-\.:\d{}]+/)*?([\-\w{}]+)/([\-\w{}]+)(:[\.\-\w{}]+)?$"
+)
 
 
 def load_yaml(path: pathlib.Path) -> Any:
@@ -47,6 +52,13 @@ def validate_app_dir(app_dir: pathlib.Path) -> list[str]:
         for arch in arches:
             if arch not in build_from:
                 errors.append(f"{build_path}: missing build_from entry for arch '{arch}'")
+            else:
+                img = str(build_from[arch])
+                if not SUPERVISOR_RE_DOCKER_IMAGE_BUILD.match(img):
+                    errors.append(
+                        f"{build_path}: build_from[{arch}] ({img!r}) does not match Home Assistant Supervisor "
+                        "RE_DOCKER_IMAGE_BUILD (Supervisor would silently fall back to Alpine!)"
+                    )
 
     options = cfg.get("options") or {}
     schema = cfg.get("schema") or {}

@@ -183,6 +183,23 @@ def cmd_diff(args: argparse.Namespace) -> int:
     return 0 if result["passed"] else 1
 
 
+def cmd_allowed_origins(args: argparse.Namespace) -> int:
+    opts = load_options()
+    allow_external = bool(
+        opts.browser_allow_external
+        or os.environ.get("HOME_AGENT_BROWSER_ALLOW_EXTERNAL") == "1"
+    )
+    if allow_external:
+        print("")
+        return 0
+    policy = UrlPolicy.create(
+        extra_hosts=_env_allowed_hosts(opts.browser_allowed_hosts, args.allow_host or []),
+        allow_external=False,
+    )
+    print(policy.to_playwright_allowed_origins())
+    return 0
+
+
 def cmd_capture(args: argparse.Namespace) -> int:
     opts = load_options()
     deadline = time.monotonic() + max(5.0, float(args.timeout))
@@ -207,7 +224,7 @@ def cmd_capture(args: argparse.Namespace) -> int:
         print(f"Error: --serve directory does not exist: {serve_dir}", file=sys.stderr)
         return 2
 
-    use_ha_relay = bool(args.ha_relay)
+    use_ha_relay = bool(args.ha_relay or args.ha_relay_write)
     ha_auth_session = bool(args.ha_auth_session)
     if raw_target.startswith("ha://"):
         use_ha_relay = True
@@ -245,6 +262,7 @@ def cmd_capture(args: argparse.Namespace) -> int:
             allowed_client_ips=browser_ips,
             serve_dir=serve_dir,
             ha_relay=use_ha_relay,
+            ha_read_only=not bool(args.ha_relay_write),
         )
         relay_port = relay.start()
         relay_origin = f"http://{callback_host}:{relay_port}"
@@ -288,6 +306,7 @@ def cmd_capture(args: argparse.Namespace) -> int:
 
         page_errors: list[dict[str, Any]] = []
         policy_violations: list[str] = []
+        blocked_requests: list[dict[str, str]] = []
         load_fired = False
 
         def _on_event(method: str, params: dict[str, Any]) -> None:
@@ -327,9 +346,13 @@ def cmd_capture(args: argparse.Namespace) -> int:
                 req_id = params.get("requestId")
                 req_obj = params.get("request", {})
                 req_url = str(req_obj.get("url", "")) if isinstance(req_obj, dict) else ""
+                res_type = str(params.get("resourceType") or "")
                 ok, reason = policy.check_url(req_url)
                 if not ok:
-                    policy_violations.append(reason)
+                    if res_type == "Document":
+                        policy_violations.append(reason)
+                    else:
+                        blocked_requests.append({"url": req_url, "resourceType": res_type, "reason": reason})
                     cdp.send_async("Fetch.failRequest", {"requestId": req_id, "errorReason": "BlockedByClient"})
                 else:
                     cdp.send_async("Fetch.continueRequest", {"requestId": req_id})
@@ -343,11 +366,16 @@ def cmd_capture(args: argparse.Namespace) -> int:
         cdp.send("Log.enable", timeout=_remaining())
         cdp.send("Network.setCacheDisabled", {"cacheDisabled": True}, timeout=_remaining())
 
-        # Enforce allowlist on document navigations & HTTP/JS redirects (M8)
+        # Enforce allowlist on ALL request types (Document, Script, Fetch, XHR, Image, etc.) + WebSocket/EventSource (M8)
         if not policy.allow_external:
             cdp.send(
                 "Fetch.enable",
-                {"patterns": [{"urlPattern": "*", "resourceType": "Document", "requestStage": "Request"}]},
+                {"patterns": [{"urlPattern": "*", "requestStage": "Request"}]},
+                timeout=_remaining(),
+            )
+            cdp.send(
+                "Page.addScriptToEvaluateOnNewDocument",
+                {"source": policy.build_ws_guard_script()},
                 timeout=_remaining(),
             )
 
@@ -431,6 +459,8 @@ def cmd_capture(args: argparse.Namespace) -> int:
             "viewport": {"width": width, "height": height, "scale": scale, "mobile": mobile, "touch": touch},
             "errors": page_errors,
         }
+        if blocked_requests:
+            output["blocked_requests"] = blocked_requests
 
         if args.eval:
             output["eval"] = _eval_js(cdp, args.eval, timeout=_remaining())
@@ -478,6 +508,10 @@ def cmd_capture(args: argparse.Namespace) -> int:
             print(f"[ha-browser] Captured {len(page_errors)} page/console error(s):", file=sys.stderr)
             for err in page_errors:
                 print(f"  - [{err['type']}] {err['text']}", file=sys.stderr)
+        if blocked_requests:
+            print(f"[ha-browser] Blocked {len(blocked_requests)} disallowed subresource request(s):", file=sys.stderr)
+            for req in blocked_requests:
+                print(f"  - [{req['resourceType']}] {req['url']}", file=sys.stderr)
 
         exit_code = 0
         if args.fail_on_error and page_errors:
@@ -524,7 +558,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_cap.add_argument("--no-start", action="store_true", help="Do not auto-start the Playwright Browser App via Supervisor")
     p_cap.add_argument("--wait-seconds", type=float, default=DEFAULT_START_WAIT_SECONDS, help="Max wait for browser startup (default: 120s)")
     p_cap.add_argument("--serve", default="", help="Serve a local directory temporarily (browser-container-only, no-cache)")
-    p_cap.add_argument("--ha-relay", action="store_true", help="Relay /api, /auth, and /api/websocket through Home Agent with server-side auth")
+    p_cap.add_argument("--ha-relay", action="store_true", help="Relay /api and /api/websocket read-only through Home Agent with server-side auth")
+    p_cap.add_argument("--ha-relay-write", action="store_true", help="Opt in to allowing mutating HA API/WS requests through --ha-relay")
     p_cap.add_argument("--ha-auth-session", action="store_true", help="Seed opaque relay-only HA frontend session (never exposes SUPERVISOR_TOKEN)")
     p_cap.add_argument("--preset", choices=tuple(VIEWPORT_PRESETS.keys()), default="", help="Viewport preset (phone, tablet, desktop, tv)")
     p_cap.add_argument("--width", type=int, default=None, help="Viewport width in CSS pixels (default: 1280)")
@@ -567,6 +602,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_disc.add_argument("--print-endpoint", action="store_true", help="Print only http://host:port for scripting")
     p_disc.add_argument("--json", action="store_true", help="Print JSON output")
     p_disc.set_defaults(func=cmd_discover)
+
+    # allowed-origins (used by ha-playwright-mcp-launch)
+    p_orig = sub.add_parser("allowed-origins", help="Print semicolon-separated allowed origins for @playwright/mcp")
+    p_orig.add_argument("--allow-host", action="append", default=[], help="Additional allowed host")
+    p_orig.set_defaults(func=cmd_allowed_origins)
 
     # status
     p_stat = sub.add_parser("status", help="Show browser discovery state, version, and open page count")

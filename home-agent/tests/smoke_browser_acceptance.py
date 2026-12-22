@@ -359,18 +359,24 @@ window.__relayTest = (async () => {{
   const restText = await resp.text();
   const restJson = JSON.parse(restText);
 
+  const postResp = await fetch('/api/services/light/turn_on', {{ method: 'POST', body: '{{}}' }});
+
   const wsResult = await new Promise((resolve, reject) => {{
     const proto = location.protocol === 'https:' ? 'wss:' : 'ws:';
     const ws = new WebSocket(proto + '//' + location.host + '/api/websocket');
     const seen = [];
+    let callServiceBlocked = false;
     ws.onmessage = (ev) => {{
       seen.push(ev.data);
       const msg = JSON.parse(ev.data);
       if (msg.type === 'auth_required') {{
         ws.send(JSON.stringify({{ type: 'auth', access_token: 'client-dummy-token' }}));
       }} else if (msg.type === 'auth_ok') {{
+        ws.send(JSON.stringify({{ id: 7, type: 'call_service', domain: 'light', service: 'turn_on' }}));
+      }} else if (msg.type === 'result' && msg.id === 7) {{
+        callServiceBlocked = (msg.success === false && msg.error && msg.error.code === 'forbidden');
         ws.close();
-        resolve({{ ok: true, seen }});
+        resolve({{ ok: true, callServiceBlocked, seen }});
       }} else {{
         ws.close();
         reject(new Error('WS auth failed: ' + ev.data));
@@ -391,8 +397,10 @@ window.__relayTest = (async () => {{
 
   return {{
     restStatus: resp.status,
+    postStatus: postResp.status,
     entityState: restJson.state,
     wsOk: wsResult.ok,
+    wsCallServiceBlocked: wsResult.callServiceBlocked,
     tokenVisibleToPageJs: haystack.includes(secretNeedle),
   }};
 }})();
@@ -406,17 +414,18 @@ window.__relayTest = (async () => {{
             "--serve", "/tmp/relaysite", "/index.html",
             "--ha-relay", "--ha-auth-session",
             "--eval", "window.__relayTest",
-            "--fail-on-error",
             "--json",
         ])
         relay_out = json.loads(relay_res.stdout)["eval"]
         assert relay_out["restStatus"] == 200 and relay_out["entityState"] == "42", f"Test 5 REST failed: {relay_out}"
+        assert relay_out["postStatus"] == 403, f"Test 5 expected read-only relay to block POST with 403: {relay_out}"
         assert relay_out["wsOk"] is True, f"Test 5 WS failed: {relay_out}"
+        assert relay_out["wsCallServiceBlocked"] is True, f"Test 5 expected read-only WS relay to block call_service: {relay_out}"
         assert relay_out["tokenVisibleToPageJs"] is False, f"Test 5 TOKEN LEAKED TO PAGE JS: {relay_out}"
-        print("[OK] Acceptance Test 5: Authenticated HA REST+WS relay succeeded with ZERO token exposure to page JS")
+        print("[OK] Acceptance Test 5: Read-only HA REST+WS relay succeeded, blocked mutations, and kept token invisible to page JS")
 
         # ------------------------------------------------------------------
-        # Acceptance Test 6: Disallowed host navigation refused by default (M8)
+        # Acceptance Test 6: Disallowed navigation, subresource fetch, and WebSocket refused by default (M8)
         # ------------------------------------------------------------------
         blocked = exec_in(
             ha_name,
@@ -425,7 +434,35 @@ window.__relayTest = (async () => {{
         )
         assert blocked.returncode == 3, f"Test 6 expected exit 3 (allowlist block), got {blocked.returncode}: {blocked.stderr}"
         assert "allowlist" in blocked.stderr.lower(), f"Test 6 unexpected message: {blocked.stderr}"
-        print("[OK] Acceptance Test 6: Non-allowlisted host refused by default")
+
+        subres_html = """<!doctype html><html><body><script>
+window.__subresTest = (async () => {
+  let fetchBlocked = false;
+  try {
+    await fetch('http://example.org/exfil');
+  } catch (_e) {
+    fetchBlocked = true;
+  }
+  let wsBlocked = false;
+  try {
+    new WebSocket('ws://example.org/ws');
+  } catch (e) {
+    wsBlocked = (e && e.name === 'SecurityError');
+  }
+  return { fetchBlocked, wsBlocked };
+})();
+</script></body></html>"""
+        exec_in(ha_name, ["python3", "-c", f"import pathlib; d=pathlib.Path('/tmp/subres'); d.mkdir(exist_ok=True); (d/'index.html').write_text({subres_html!r})"])
+        subres_res = exec_in(ha_name, [
+            "env", "HA_SUPERVISOR_URL=http://127.0.0.1:18123",
+            "ha-browser", "shot", "--serve", "/tmp/subres", "/index.html",
+            "--eval", "window.__subresTest", "--json",
+        ])
+        subres_data = json.loads(subres_res.stdout)
+        assert subres_data["eval"]["fetchBlocked"] is True, f"Test 6 subresource fetch was NOT blocked: {subres_data}"
+        assert subres_data["eval"]["wsBlocked"] is True, f"Test 6 external WebSocket was NOT blocked: {subres_data}"
+        assert subres_data.get("blocked_requests"), f"Test 6 expected blocked_requests record: {subres_data}"
+        print("[OK] Acceptance Test 6: Non-allowlisted navigation, subresource fetch, and WebSocket refused by default")
 
         # ------------------------------------------------------------------
         # Acceptance Test 7: Zero leaked tabs + CDP port NOT published on host (M4, M7)

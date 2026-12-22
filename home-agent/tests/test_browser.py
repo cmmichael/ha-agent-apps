@@ -23,6 +23,7 @@ ROOTFS = pathlib.Path(__file__).resolve().parents[1] / "rootfs"
 sys.path.insert(0, str(ROOTFS / "usr/local/lib/home-agent"))
 
 from browser_cdp import (  # noqa: E402
+    CDPWebSocketClient,
     NavigationBlockedError,
     UrlPolicy,
     cleanup_stale_tabs,
@@ -40,6 +41,7 @@ from browser_relay import (  # noqa: E402
     BrowserRelayServer,
     _ws_read_frame,
     _ws_write_frame,
+    is_ws_command_allowed,
 )
 from browser_visual import (  # noqa: E402
     compare_pngs,
@@ -466,6 +468,137 @@ class TestBrowserSupport(unittest.TestCase):
             recheck = compare_pngs(actual, base, threshold_percent=0.1)
             self.assertTrue(recheck["passed"])
             self.assertEqual(recheck["diff_percent"], 0.0)
+
+    def test_cdp_client_preserves_partial_frame_across_timeout(self) -> None:
+        left, right = socket.socketpair()
+        try:
+            client = CDPWebSocketClient.__new__(CDPWebSocketClient)
+            client._sock = left
+            client._buf = bytearray()
+            client._fragments = []
+            client._next_id = 0
+            client._event_handlers = []
+
+            payload = json.dumps({"method": "Page.loadEventFired", "params": {"timestamp": 1.25}}).encode("utf-8")
+            frame = bytes([0x81, len(payload)]) + payload
+
+            # Send only the 2-byte header + 1 byte of payload, then hit socket TimeoutError
+            import time as _time
+            right.sendall(frame[:3])
+            with self.assertRaises(TimeoutError):
+                client._recv_message(deadline=_time.monotonic() + 0.08)
+            self.assertEqual(bytes(client._buf), frame[:3])
+
+            # Now send the remaining bytes and verify exact JSON decoding
+            right.sendall(frame[3:])
+            decoded = client._recv_message(deadline=_time.monotonic() + 2.0)
+            self.assertEqual(decoded["method"], "Page.loadEventFired")
+            self.assertEqual(decoded["params"]["timestamp"], 1.25)
+        finally:
+            left.close()
+            right.close()
+
+    def test_relay_read_only_blocks_http_and_ws_mutations_by_default(self) -> None:
+        self.assertTrue(is_ws_command_allowed("get_states", read_only=True))
+        self.assertTrue(is_ws_command_allowed("lovelace/config", read_only=True))
+        self.assertTrue(is_ws_command_allowed("config/entity_registry/list", read_only=True))
+        self.assertFalse(is_ws_command_allowed("call_service", read_only=True))
+        self.assertFalse(is_ws_command_allowed("config/entity_registry/update", read_only=True))
+        self.assertTrue(is_ws_command_allowed("call_service", read_only=False))
+        # supervisor/* and hassio/* are always denied even in write mode
+        self.assertFalse(is_ws_command_allowed("supervisor/api", read_only=False))
+        self.assertFalse(is_ws_command_allowed("hassio/api", read_only=False))
+
+        secret_tok = "readonly-relay-unit-secret-112233"
+        with _MockHACore(secret_tok) as ha_core:
+            with BrowserRelayServer(
+                allowed_client_ips={"127.0.0.1"},
+                ha_relay=True,
+                ha_read_only=True,
+                ha_upstream=f"http://127.0.0.1:{ha_core.port}/core",
+                ha_token=secret_tok,
+                bind_host="127.0.0.1",
+            ) as relay:
+                req = urllib.request.Request(
+                    f"http://127.0.0.1:{relay.port}/api/services/light/turn_on",
+                    data=b"{}",
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(req)
+                self.assertEqual(ctx.exception.code, 403)
+
+    def test_relay_splits_api_and_core_frontend_upstreams_and_streams_sse(self) -> None:
+        secret_tok = "split-upstream-unit-secret-445566"
+        frontend_saw_auth: list[str | None] = []
+
+        class FrontendHandler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:  # noqa: N802
+                frontend_saw_auth.append(self.headers.get("Authorization"))
+                if self.path == "/lovelace/0":
+                    body = b"<html><body>Lovelace Shell</body></html>"
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/html")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                if self.path == "/events":
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream")
+                    self.end_headers()
+                    self.wfile.write(b"data: chunk1\n\n")
+                    self.wfile.flush()
+                    self.wfile.write(b"data: chunk2\n\n")
+                    self.wfile.flush()
+                    return
+                self.send_response(404)
+                self.end_headers()
+
+            def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
+                return
+
+        fe_srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), FrontendHandler)
+        fe_port = int(fe_srv.server_address[1])
+        threading.Thread(target=fe_srv.serve_forever, daemon=True).start()
+        try:
+            with _MockHACore(secret_tok) as ha_core:
+                with BrowserRelayServer(
+                    allowed_client_ips={"127.0.0.1"},
+                    ha_relay=True,
+                    ha_upstream=f"http://127.0.0.1:{ha_core.port}/core",
+                    ha_frontend_upstream=f"http://127.0.0.1:{fe_port}",
+                    ha_token=secret_tok,
+                    bind_host="127.0.0.1",
+                ) as relay:
+                    # /lovelace/0 goes to frontend server WITHOUT Authorization token
+                    with urllib.request.urlopen(f"http://127.0.0.1:{relay.port}/lovelace/0") as resp:
+                        self.assertEqual(resp.status, 200)
+                        self.assertIn(b"Lovelace Shell", resp.read())
+                    self.assertIsNone(frontend_saw_auth[-1])
+
+                    # /api/states/sensor.test goes to Supervisor Core WITH Authorization token
+                    with urllib.request.urlopen(f"http://127.0.0.1:{relay.port}/api/states/sensor.test") as resp:
+                        self.assertEqual(resp.status, 200)
+                        self.assertEqual(json.loads(resp.read().decode("utf-8"))["state"], "ready")
+
+                    # Streaming SSE response relays incrementally without hanging
+                    with urllib.request.urlopen(f"http://127.0.0.1:{relay.port}/events", timeout=5.0) as resp:
+                        sse_body = resp.read().decode("utf-8")
+                        self.assertIn("data: chunk1", sse_body)
+                        self.assertIn("data: chunk2", sse_body)
+        finally:
+            fe_srv.shutdown()
+            fe_srv.server_close()
+
+    def test_url_policy_mcp_origins_and_ws_schemes(self) -> None:
+        policy = UrlPolicy.create(extra_hosts=("docs.example.com",), allow_external=False)
+        policy.assert_allowed("ws://homeassistant.local:8123/api/websocket")
+        with self.assertRaises(NavigationBlockedError):
+            policy.assert_allowed("wss://unlisted.example.org/ws")
+        origins = policy.to_playwright_allowed_origins()
+        self.assertIn("http://homeassistant.local:*", origins)
+        self.assertIn("https://docs.example.com:*", origins)
 
 
 if __name__ == "__main__":

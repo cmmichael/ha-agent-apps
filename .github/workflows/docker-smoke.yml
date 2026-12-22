@@ -63,10 +63,10 @@ jobs:
             --build-arg BUILD_ARCH=aarch64 \
             --build-arg BUILD_VERSION=ci-arm64 \
             ./home-agent
-      - name: Build aarch64 playwright-browser image (verifies pinned arm64 Playwright digest)
+      - name: Build aarch64 playwright-browser image (verifies multi-arch OCI digest ignores Supervisor BUILD_FROM)
         run: |
           docker buildx build \
             --platform linux/arm64 \
-            --build-arg BUILD_FROM=mcr.microsoft.com/playwright:v1.66.1-noble@sha256:741f0fb6d90c109928b4b38fa577acc2e2205993c6c4ed2a297ce0d14b2d1fc7 \
+            --build-arg BUILD_FROM=ghcr.io/home-assistant/aarch64-base:latest \
             --build-arg BUILD_VERSION=ci-arm64 \
             ./playwright-browser

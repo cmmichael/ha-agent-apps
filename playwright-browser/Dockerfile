@@ -1,5 +1,7 @@
-ARG BUILD_FROM=mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e4815b5ff11cda4a541946976a4d75be8ad3aa034198628327e1e251067d79e
-FROM ${BUILD_FROM}
+# Hardcoded multi-arch OCI index digest (resolves to pinned amd64 & arm64 Playwright Ubuntu Noble images).
+# Intentionally does not use FROM ${BUILD_FROM} / build.yaml because Home Assistant Supervisor's
+# RE_DOCKER_IMAGE_BUILD rejects single-segment registry paths like mcr.microsoft.com/playwright.
+FROM mcr.microsoft.com/playwright:v1.66.1-noble@sha256:6e51ecafc37cbc4a35e851b5610767561f89e7f0de7d2e91032b74a24f854199
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 

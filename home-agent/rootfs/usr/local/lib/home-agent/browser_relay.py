@@ -1,13 +1,23 @@
 """Temporary static server and token-injecting Home Assistant HTTP/WS relay.
 
-Security invariants:
+Security & robustness invariants:
   - M5: Temporary server binds an ephemeral port only for the command lifetime,
     accepts connections ONLY from the discovered browser container IP (plus
     loopback for local tests), and defeats HTTP caching on every response.
-  - M6: Relays /api/*, /auth/*, and /api/websocket to Home Assistant Core while
-    injecting SUPERVISOR_TOKEN strictly on the Home Agent -> Home Assistant leg.
-    The real token is NEVER sent to the browser, placed in a URL, or stored in
-    browser storage.
+  - M6: Relays /api/* and /api/websocket to Home Assistant Supervisor Core proxy
+    while injecting SUPERVISOR_TOKEN strictly on the Home Agent -> HA leg.
+    Non-API frontend assets (/, /lovelace/*, /frontend_latest/*, /static/*,
+    /local/*, /auth/providers) are proxied to Home Assistant Core's HTTP
+    frontend (`http(s)://homeassistant:<port>`) without exposing the token,
+    because `http://supervisor/core` only proxies `/core/api/*` and `/core/websocket`.
+  - Read-only by default: HTTP mutations (POST/PUT/PATCH/DELETE on /api/*) and
+    mutating WebSocket commands (e.g. call_service, config/*/update) are blocked
+    unless `--ha-relay-write` (`read_only=False`) is explicitly passed.
+  - Streaming responses (SSE, MJPEG camera streams, chunked streams) are
+    forwarded incrementally instead of buffered to EOF.
+  - Initial WebSocket bytes arriving with the upstream 101 handshake are fed
+    through the RFC 6455 frame reader via `_BufferedSocket` so partial frames
+    never desynchronize the relay.
 """
 
 from __future__ import annotations
@@ -22,9 +32,11 @@ import pathlib
 import select
 import socket
 import socketserver
+import ssl
 import struct
 import threading
 import urllib.parse
+import urllib.request
 from typing import Any
 
 WS_MAGIC = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
@@ -44,6 +56,91 @@ HOP_BY_HOP_HEADERS = frozenset({
     "transfer-encoding",
     "upgrade",
 })
+
+# Commands never forwarded over relayed WS (mirrors Supervisor confused-deputy guard)
+ALWAYS_DENIED_WS_PREFIXES = ("supervisor/", "hassio/")
+
+# Read-only WebSocket command allowlist used when read_only=True
+READ_ONLY_WS_EXACT = frozenset({
+    "auth",
+    "ping",
+    "supported_features",
+    "get_states",
+    "get_config",
+    "get_services",
+    "get_panels",
+    "subscribe_events",
+    "subscribe_entities",
+    "subscribe_trigger",
+    "unsubscribe_events",
+    "auth/current_user",
+    "entity/source",
+    "lovelace/config",
+    "lovelace/dashboards/list",
+    "lovelace/resources",
+    "energy/get_prefs",
+    "energy/info",
+    "render_template",
+    "search/related",
+    "system_log/list",
+    "repairs/list_issues",
+    "manifest/list",
+    "manifest/get",
+    "camera/stream",
+    "camera_prefs/get",
+    "person/list",
+    "zone/list",
+    "recorder/info",
+    "recorder/statistics_during_period",
+    "recorder/get_statistics_metadata",
+    "recorder/list_statistic_ids",
+})
+READ_ONLY_WS_PREFIXES = (
+    "frontend/get_",
+    "history/",
+    "logbook/",
+)
+
+
+def is_ws_command_allowed(msg_type: str, *, read_only: bool) -> bool:
+    """Return True if a Home Assistant WebSocket command type is allowed by relay policy."""
+    t = msg_type.strip()
+    if any(t.startswith(prefix) for prefix in ALWAYS_DENIED_WS_PREFIXES):
+        return False
+    if not read_only:
+        return True
+    if t in READ_ONLY_WS_EXACT:
+        return True
+    if any(t.startswith(prefix) for prefix in READ_ONLY_WS_PREFIXES):
+        return True
+    if t.startswith("config/") and (t.endswith("/list") or t.endswith("/get") or t.endswith("/list_for_display")):
+        return True
+    return False
+
+
+def discover_ha_frontend_upstream(supervisor_url: str = "", token: str = "") -> str:
+    """Resolve Home Assistant Core's direct HTTP(S) frontend URL for non-API assets."""
+    explicit = os.environ.get("HA_FRONTEND_UPSTREAM", "").strip()
+    if explicit:
+        return explicit.rstrip("/")
+
+    sup = (supervisor_url or os.environ.get("HA_SUPERVISOR_URL") or "http://supervisor").rstrip("/")
+    tok = (token or os.environ.get("SUPERVISOR_TOKEN") or os.environ.get("HA_TOKEN") or "").strip()
+    if tok:
+        try:
+            req = urllib.request.Request(
+                f"{sup}/core/info",
+                headers={"Authorization": f"Bearer {tok}", "Accept": "application/json"},
+            )
+            with urllib.request.urlopen(req, timeout=3.0) as resp:
+                data = json.loads(resp.read().decode("utf-8")).get("data", {})
+                if isinstance(data, dict):
+                    port = int(data.get("port") or 8123)
+                    scheme = "https" if data.get("ssl") else "http"
+                    return f"{scheme}://homeassistant:{port}"
+        except Exception:
+            pass
+    return "http://homeassistant:8123"
 
 
 def resolve_callback_host(browser_host: str, browser_port: int) -> str:
@@ -65,7 +162,35 @@ def resolve_callback_host(browser_host: str, browser_port: int) -> str:
     return "127.0.0.1"
 
 
-def _ws_read_exact(sock: socket.socket, count: int) -> bytes:
+class _BufferedSocket:
+    """Wraps a socket with an initial byte prefix so WS frame reads stay aligned."""
+
+    def __init__(self, sock: socket.socket, prefix: bytes = b"") -> None:
+        self._sock = sock
+        self._buf = bytearray(prefix)
+
+    def has_buffered(self) -> bool:
+        return bool(self._buf)
+
+    def recv(self, count: int) -> bytes:
+        if self._buf:
+            take = min(count, len(self._buf))
+            out = bytes(self._buf[:take])
+            del self._buf[:take]
+            return out
+        return self._sock.recv(count)
+
+    def sendall(self, data: bytes) -> None:
+        self._sock.sendall(data)
+
+    def fileno(self) -> int:
+        return self._sock.fileno()
+
+    def close(self) -> None:
+        self._sock.close()
+
+
+def _ws_read_exact(sock: Any, count: int) -> bytes:
     buf = bytearray()
     while len(buf) < count:
         chunk = sock.recv(count - len(buf))
@@ -75,7 +200,7 @@ def _ws_read_exact(sock: socket.socket, count: int) -> bytes:
     return bytes(buf)
 
 
-def _ws_read_frame(sock: socket.socket) -> tuple[bool, int, bytes]:
+def _ws_read_frame(sock: Any) -> tuple[bool, int, bytes]:
     b1, b2 = _ws_read_exact(sock, 2)
     fin = bool(b1 & 0x80)
     opcode = b1 & 0x0F
@@ -92,7 +217,7 @@ def _ws_read_frame(sock: socket.socket) -> tuple[bool, int, bytes]:
     return fin, opcode, payload
 
 
-def _ws_write_frame(sock: socket.socket, opcode: int, payload: bytes, *, fin: bool = True, mask: bool = False) -> None:
+def _ws_write_frame(sock: Any, opcode: int, payload: bytes, *, fin: bool = True, mask: bool = False) -> None:
     b1 = (0x80 if fin else 0x00) | (opcode & 0x0F)
     length = len(payload)
     header = bytearray([b1])
@@ -119,25 +244,56 @@ def _scrub_token_bytes(data: bytes, token: str) -> bytes:
     return data.replace(tb, b"[REDACTED]") if tb in data else data
 
 
-def _rewrite_client_auth_frame(payload: bytes, token: str) -> bytes:
-    """Replace any client access_token in HA WS auth frames with the server-side token."""
+def _process_client_ws_frame(payload: bytes, token: str, *, read_only: bool) -> tuple[bytes | None, bytes | None]:
+    """Process a client->upstream JSON WS frame.
+
+    Returns (forward_payload, immediate_error_reply_to_client).
+    """
     try:
         msg = json.loads(payload.decode("utf-8"))
     except Exception:
-        return payload
-    if isinstance(msg, dict) and msg.get("type") == "auth":
+        return payload, None
+    if not isinstance(msg, dict):
+        return payload, None
+
+    msg_type = str(msg.get("type") or "")
+    if msg_type == "auth":
         msg["access_token"] = token
-        return json.dumps(msg, separators=(",", ":")).encode("utf-8")
-    return payload
+        return json.dumps(msg, separators=(",", ":")).encode("utf-8"), None
+
+    if not is_ws_command_allowed(msg_type, read_only=read_only):
+        err_reply = {
+            "id": msg.get("id"),
+            "type": "result",
+            "success": False,
+            "error": {
+                "code": "forbidden",
+                "message": f"WebSocket command '{msg_type}' is blocked by read-only ha-browser relay; pass --ha-relay-write to permit mutations.",
+            },
+        }
+        return None, json.dumps(err_reply, separators=(",", ":")).encode("utf-8")
+
+    return payload, None
 
 
-def _parse_upstream(ha_upstream: str) -> tuple[str, int, str, bool]:
-    parsed = urllib.parse.urlparse(ha_upstream)
+def _parse_upstream(url: str) -> tuple[str, int, str, bool]:
+    parsed = urllib.parse.urlparse(url)
     use_ssl = parsed.scheme == "https"
     host = parsed.hostname or "supervisor"
     port = parsed.port or (443 if use_ssl else 80)
     base_path = parsed.path.rstrip("/")
     return host, port, base_path, use_ssl
+
+
+def _is_streaming_response(resp: http.client.HTTPResponse) -> bool:
+    ctype = (resp.getheader("Content-Type") or "").lower()
+    if ctype.startswith(("text/event-stream", "multipart/x-mixed-replace")):
+        return True
+    clen = resp.getheader("Content-Length")
+    te = (resp.getheader("Transfer-Encoding") or "").lower()
+    if clen is None and "chunked" in te:
+        return True
+    return False
 
 
 class _RelayTCPServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
@@ -154,7 +310,9 @@ class BrowserRelayServer:
         allowed_client_ips: set[str],
         serve_dir: pathlib.Path | None = None,
         ha_relay: bool = False,
+        ha_read_only: bool = True,
         ha_upstream: str = "",
+        ha_frontend_upstream: str = "",
         ha_ws_path: str = "",
         ha_token: str = "",
         bind_host: str = "0.0.0.0",
@@ -163,7 +321,13 @@ class BrowserRelayServer:
         self.allowed_client_ips = {ip.replace("::ffff:", "") for ip in allowed_client_ips} | {"127.0.0.1", "::1"}
         self.serve_dir = serve_dir.resolve() if serve_dir is not None else None
         self.ha_relay = ha_relay
+        self.ha_read_only = ha_read_only
         self.ha_upstream = (ha_upstream or os.environ.get("HA_RELAY_UPSTREAM") or "http://supervisor/core").rstrip("/")
+        self.ha_frontend_upstream = (
+            ha_frontend_upstream.rstrip("/")
+            if ha_frontend_upstream
+            else (discover_ha_frontend_upstream() if ha_relay and serve_dir is None else "")
+        )
         self.ha_ws_path = ha_ws_path or os.environ.get("HA_RELAY_WS_PATH", "")
         self.ha_token = ha_token if ha_token else (os.environ.get("HA_TOKEN") or os.environ.get("SUPERVISOR_TOKEN") or "")
 
@@ -205,7 +369,6 @@ class BrowserRelayServer:
 
                 content_len = int(headers.get("content-length", "0") or "0")
                 body = self.rfile.read(content_len) if content_len > 0 else b""
-
                 path_only = urllib.parse.urlsplit(target).path
 
                 # 1. WebSocket relay for /api/websocket (M6)
@@ -227,18 +390,37 @@ class BrowserRelayServer:
                     self._send_response(200, "OK", [("Content-Type", "application/json")], payload)
                     return
 
-                # 3. Authenticated HTTP relay for /api/*, /auth/* (or everything when serve_dir is None)
-                if relay.ha_relay and (
-                    path_only.startswith(("/api/", "/auth/"))
-                    or path_only in ("/api", "/auth")
-                    or relay.serve_dir is None
-                ):
-                    self._handle_http_relay(method, target, headers, body)
+                # 3. Authenticated Supervisor Core API relay for /api/* (read-only by default)
+                if relay.ha_relay and (path_only.startswith("/api/") or path_only == "/api"):
+                    if relay.ha_read_only and method.upper() not in ("GET", "HEAD", "OPTIONS"):
+                        self._send_simple(
+                            403,
+                            "Forbidden",
+                            b"Forbidden: ha-browser relay is read-only by default; pass --ha-relay-write to allow API mutations.\n",
+                        )
+                        return
+                    self._handle_http_relay(method, target, headers, body, upstream_url=relay.ha_upstream, inject_token=True)
                     return
 
-                # 4. Temporary static file server (M5)
+                # 4. Temporary static file server when --serve <dir> is active (M5)
                 if relay.serve_dir is not None:
                     self._handle_static(method, path_only)
+                    return
+
+                # 5. Direct Home Assistant Core frontend relay (/, /lovelace/*, /frontend_latest/*, /static/*, /local/*, /auth/providers)
+                #    Does NOT inject SUPERVISOR_TOKEN because frontend assets are public and Supervisor /core only proxies /core/api/*
+                if relay.ha_relay and relay.ha_frontend_upstream:
+                    if relay.ha_read_only and method.upper() not in ("GET", "HEAD", "OPTIONS"):
+                        self._send_simple(403, "Forbidden", b"Forbidden: read-only relay\n")
+                        return
+                    self._handle_http_relay(
+                        method,
+                        target,
+                        headers,
+                        body,
+                        upstream_url=relay.ha_frontend_upstream,
+                        inject_token=False,
+                    )
                     return
 
                 self._send_simple(404, "Not Found", b"Not Found\n")
@@ -253,10 +435,8 @@ class BrowserRelayServer:
                     if len(buf) > 65536:
                         return b""
                 sep = buf.index(b"\r\n\r\n")
-                # Push any leftover bytes back via a small wrapper if needed (Content-Length reads from connection)
                 leftover = bytes(buf[sep + 4 :])
                 if leftover:
-                    # Wrap rfile so subsequent reads see leftover bytes first
                     orig_rfile = self.rfile
 
                     class _PrefixedReader:
@@ -291,7 +471,11 @@ class BrowserRelayServer:
                 headers: list[tuple[str, str]],
                 body: bytes,
             ) -> None:
-                out_headers = [(k, v) for k, v in headers if k.lower() not in ("content-length", "connection", "cache-control", "pragma", "expires")]
+                out_headers = [
+                    (k, v)
+                    for k, v in headers
+                    if k.lower() not in ("content-length", "connection", "cache-control", "pragma", "expires")
+                ]
                 out_headers.extend(NO_CACHE_HEADERS)
                 out_headers.append(("Content-Length", str(len(body))))
                 out_headers.append(("Connection", "close"))
@@ -333,8 +517,17 @@ class BrowserRelayServer:
                 body = b"" if method.upper() == "HEAD" else data
                 self._send_response(200, "OK", [("Content-Type", ctype)], body)
 
-            def _handle_http_relay(self, method: str, target: str, req_headers: dict[str, str], body: bytes) -> None:
-                host, port, base_path, use_ssl = _parse_upstream(relay.ha_upstream)
+            def _handle_http_relay(
+                self,
+                method: str,
+                target: str,
+                req_headers: dict[str, str],
+                body: bytes,
+                *,
+                upstream_url: str,
+                inject_token: bool,
+            ) -> None:
+                host, port, base_path, use_ssl = _parse_upstream(upstream_url)
                 upstream_target = f"{base_path}{target}" if target.startswith("/") else f"{base_path}/{target}"
 
                 fwd_headers: dict[str, str] = {}
@@ -342,29 +535,57 @@ class BrowserRelayServer:
                     if k in HOP_BY_HOP_HEADERS or k in ("host", "authorization", "cookie", "content-length"):
                         continue
                     fwd_headers[k] = v
-                if relay.ha_token:
+                if inject_token and relay.ha_token:
                     fwd_headers["Authorization"] = f"Bearer {relay.ha_token}"
 
                 conn: http.client.HTTPConnection
                 if use_ssl:
-                    conn = http.client.HTTPSConnection(host, port, timeout=20.0)
+                    conn = http.client.HTTPSConnection(
+                        host,
+                        port,
+                        timeout=20.0,
+                        context=ssl._create_unverified_context(),
+                    )
                 else:
                     conn = http.client.HTTPConnection(host, port, timeout=20.0)
                 try:
                     conn.request(method, upstream_target, body=body if body else None, headers=fwd_headers)
                     resp = conn.getresponse()
-                    resp_body = _scrub_token_bytes(resp.read(), relay.ha_token)
+
                     resp_headers: list[tuple[str, str]] = []
                     for hk, hv in resp.getheaders():
                         lhk = hk.lower()
-                        if lhk in HOP_BY_HOP_HEADERS or lhk in ("set-cookie", "www-authenticate"):
+                        if lhk in HOP_BY_HOP_HEADERS or lhk in (
+                            "set-cookie",
+                            "www-authenticate",
+                            "content-length",
+                            "cache-control",
+                            "pragma",
+                            "expires",
+                        ):
                             continue
                         if relay.ha_token and relay.ha_token in hv:
                             continue
                         resp_headers.append((hk, hv))
+
+                    # Stream SSE / MJPEG / chunked responses incrementally instead of buffering to EOF
+                    if _is_streaming_response(resp):
+                        out_headers = [*resp_headers, *NO_CACHE_HEADERS, ("Connection", "close")]
+                        head = f"HTTP/1.1 {resp.status} {resp.reason}\r\n" + "".join(f"{k}: {v}\r\n" for k, v in out_headers) + "\r\n"
+                        self.wfile.write(head.encode("latin1"))
+                        self.wfile.flush()
+                        while True:
+                            chunk = resp.read(8192)
+                            if not chunk:
+                                break
+                            self.wfile.write(_scrub_token_bytes(chunk, relay.ha_token))
+                            self.wfile.flush()
+                        return
+
+                    resp_body = _scrub_token_bytes(resp.read(), relay.ha_token)
                     self._send_response(resp.status, resp.reason, resp_headers, resp_body)
                 except Exception as exc:
-                    self._send_simple(502, "Bad Gateway", f"Home Assistant relay error: {exc}\n".encode("utf-8"))
+                    self._send_simple(502, "Bad Gateway", f"Home Assistant relay error ({upstream_url}): {exc}\n".encode("utf-8"))
                 finally:
                     conn.close()
 
@@ -383,11 +604,12 @@ class BrowserRelayServer:
                     up_path = f"{base_path}/api/websocket"
 
                 try:
-                    up_sock = socket.create_connection((host, port), timeout=15.0)
+                    raw_up = socket.create_connection((host, port), timeout=15.0)
                 except OSError as exc:
                     self._send_simple(502, "Bad Gateway", f"Upstream WS connect failed: {exc}\n".encode("utf-8"))
                     return
 
+                up_sock: _BufferedSocket | None = None
                 try:
                     up_key = base64.b64encode(os.urandom(16)).decode("ascii")
                     host_hdr = f"{host}:{port}" if port != 80 else host
@@ -399,11 +621,11 @@ class BrowserRelayServer:
                         f"Sec-WebSocket-Key: {up_key}\r\n"
                         "Sec-WebSocket-Version: 13\r\n\r\n"
                     ).encode("ascii")
-                    up_sock.sendall(up_req)
+                    raw_up.sendall(up_req)
 
                     up_head = bytearray()
                     while b"\r\n\r\n" not in up_head:
-                        chunk = up_sock.recv(4096)
+                        chunk = raw_up.recv(4096)
                         if not chunk:
                             raise EOFError("Upstream WS closed during handshake")
                         up_head.extend(chunk)
@@ -422,15 +644,22 @@ class BrowserRelayServer:
                     ).encode("ascii")
                     self.connection.sendall(client_resp)
 
-                    # Handle any buffered initial upstream WS bytes (e.g. immediate auth_required frame)
-                    initial_extra = bytes(up_head[sep + 4 :])
-                    if initial_extra:
-                        # Forward raw frame(s) via a small helper socket or parse directly
-                        self.connection.sendall(_scrub_token_bytes(initial_extra, relay.ha_token))
-
-                    # Bidirectional frame relay injecting SUPERVISOR_TOKEN on auth frames only
+                    # Wrap upstream socket with any trailing bytes from the 101 response
+                    # so partial/multi-frame initial data stays frame-aligned
+                    up_sock = _BufferedSocket(raw_up, bytes(up_head[sep + 4 :]))
                     client_sock = self.connection
+
                     while True:
+                        if up_sock.has_buffered():
+                            fin, op, payload = _ws_read_frame(up_sock)
+                            if op == 0x8:
+                                _ws_write_frame(client_sock, 0x8, payload, fin=True, mask=False)
+                                break
+                            if op == 0x1:
+                                payload = _scrub_token_bytes(payload, relay.ha_token)
+                            _ws_write_frame(client_sock, op, payload, fin=fin, mask=False)
+                            continue
+
                         readable, _, _ = select.select([client_sock, up_sock], [], [], 30.0)
                         if not readable:
                             continue
@@ -440,7 +669,16 @@ class BrowserRelayServer:
                                 _ws_write_frame(up_sock, 0x8, payload, fin=True, mask=True)
                                 break
                             if op == 0x1 and fin:
-                                payload = _rewrite_client_auth_frame(payload, relay.ha_token)
+                                fwd, err_reply = _process_client_ws_frame(
+                                    payload,
+                                    relay.ha_token,
+                                    read_only=relay.ha_read_only,
+                                )
+                                if err_reply is not None:
+                                    _ws_write_frame(client_sock, 0x1, err_reply, fin=True, mask=False)
+                                    continue
+                                assert fwd is not None
+                                payload = fwd
                             _ws_write_frame(up_sock, op, payload, fin=fin, mask=True)
                         if up_sock in readable:
                             fin, op, payload = _ws_read_frame(up_sock)
@@ -454,7 +692,10 @@ class BrowserRelayServer:
                     pass
                 finally:
                     try:
-                        up_sock.close()
+                        if up_sock is not None:
+                            up_sock.close()
+                        else:
+                            raw_up.close()
                     except Exception:
                         pass
 
