@@ -319,6 +319,9 @@ class BrowserRelayServer:
                 if candidate.is_dir():
                     candidate = (candidate / "index.html").resolve()
                 if not candidate.is_file():
+                    if path_only == "/favicon.ico":
+                        self._send_response(204, "No Content", [], b"")
+                        return
                     self._send_simple(404, "Not Found", b"Not Found\n")
                     return
                 data = candidate.read_bytes()

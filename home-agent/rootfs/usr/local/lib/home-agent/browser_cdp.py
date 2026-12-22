@@ -110,7 +110,8 @@ def _cdp_http(host: str, port: int, path: str, *, method: str = "GET", timeout: 
     url = f"http://{host_fmt}:{port}{path}"
 
     def _call(extra_headers: dict[str, str] | None = None) -> Any:
-        req = urllib.request.Request(url, method=method, headers=extra_headers or {})
+        data = b"" if method.upper() == "PUT" else None
+        req = urllib.request.Request(url, data=data, method=method, headers=extra_headers or {})
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
             if raw.strip().startswith(("{", "[")):

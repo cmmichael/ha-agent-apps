@@ -449,7 +449,12 @@ window.__relayTest = (async () => {{
 
         print("[OK] All 7 headless browser acceptance tests passed!")
         return 0
-    except Exception:
+    except Exception as exc:
+        if isinstance(exc, subprocess.CalledProcessError):
+            print(f"=== FAILED COMMAND STDOUT ({exc.cmd}) ===", file=sys.stderr)
+            print(exc.stdout or "", file=sys.stderr)
+            print("=== FAILED COMMAND STDERR ===", file=sys.stderr)
+            print(exc.stderr or "", file=sys.stderr)
         for cname in (ha_name, br_name):
             logs = run_cmd(["docker", "logs", cname], check=False)
             print(f"=== LOGS: {cname} ===", file=sys.stderr)

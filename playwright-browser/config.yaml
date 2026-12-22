@@ -8,7 +8,6 @@ arch:
   - aarch64
 boot: manual
 init: false
-startup: application
 timeout: 30
 # Security (M7): CDP is unauthenticated browser control on the internal App network.
 # Intentionally do NOT declare a `ports:` block — never publish port 9222 to the host.
