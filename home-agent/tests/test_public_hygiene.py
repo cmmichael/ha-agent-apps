@@ -79,6 +79,15 @@ class TestPublicHygieneScanner(unittest.TestCase):
         ])
         self.assertEqual(HYGIENE.scan_text(safe_text, source="safe"), [])
 
+        # Intentional inspiration shoutout is allowed in README.md and docs/index.html, but blocked elsewhere
+        shoutout_line = "Inspired by " + "con" + "-ant/hass-" + "addons"
+        self.assertEqual(HYGIENE.scan_text(shoutout_line, source="README.md"), [])
+        self.assertEqual(HYGIENE.scan_text(shoutout_line, source="docs/index.html"), [])
+        self.assertEqual(
+            {f.category for f in HYGIENE.scan_text(shoutout_line, source="home-agent/app.py")},
+            {"origin-reference"},
+        )
+
     def test_live_ha_storage_rules_block_without_echoing_raw_values(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             storage = pathlib.Path(tmp) / ".storage"

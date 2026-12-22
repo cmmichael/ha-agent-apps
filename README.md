@@ -86,6 +86,14 @@ Home Assistant's built-in **MCP Server** integration exposes Assist-scoped devic
 
 ---
 
+## Want This for Claude Code?
+
+Home Agent was inspired by [**`con-ant/hass-addons`**](https://github.com/con-ant/hass-addons) — a big shoutout to that project for pioneering the idea of running an AI coding harness natively inside Home Assistant with remote control and headless browser verification.
+
+If you'd prefer to run **Claude Code** inside Home Assistant (with Claude Remote Control), check out [**`con-ant/hass-addons`**](https://github.com/con-ant/hass-addons).
+
+---
+
 ## For Contributors
 
 ```bash

@@ -126,11 +126,13 @@ HASHED_ADDON_SLUG_RE = re.compile(
     r"(?:/addon_configs/|/hassio/ingress/|/api/hassio_ingress/)([0-9a-f]{8}_[a-z0-9_-]+|[A-Za-z0-9_-]{24,})"
 )
 
-# Third-party / originating reference add-on identifiers that must not leak into clean-room PRs
-ORIGIN_REFERENCE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
-    ("originating third-party repository reference", re.compile(r"(?i)\bcon[-]ant(?:/hass[-]addons)?\b")),
-    ("originating third-party repository reference", re.compile(r"(?i)\brobson[f]elix\b")),
-    ("originating third-party add-on reference", re.compile(r"(?i)\bclaude[_-]?code[_-]?(?:addon|jobs)\b")),
+# Third-party / originating reference add-on identifiers that must not leak into clean-room PRs.
+# Tuple format: (label, regex, allow_in_shoutout_docs)
+ORIGIN_SHOUTOUT_ALLOW_SOURCES = frozenset({"README.md", "docs/index.html"})
+ORIGIN_REFERENCE_PATTERNS: tuple[tuple[str, re.Pattern[str], bool], ...] = (
+    ("originating third-party repository reference", re.compile(r"(?i)\bcon[-]ant(?:/hass[-]addons)?\b"), True),
+    ("originating third-party repository reference", re.compile(r"(?i)\brobson[f]elix\b"), False),
+    ("originating third-party add-on reference", re.compile(r"(?i)\bclaude[_-]?code[_-]?(?:addon|jobs)\b"), False),
 )
 
 # Secrets & credentials
@@ -384,8 +386,10 @@ def scan_text(
             )
 
         # 12. Originating / third-party reference repo or add-on names
-        for label, pat in ORIGIN_REFERENCE_PATTERNS:
+        for label, pat, allow_in_docs in ORIGIN_REFERENCE_PATTERNS:
             if pat.search(line):
+                if allow_in_docs and source in ORIGIN_SHOUTOUT_ALLOW_SOURCES:
+                    continue
                 findings.append(Finding(source, idx, "origin-reference", label))
 
         # 13. Dynamic rules (user denylist + live HA instance identifiers)
