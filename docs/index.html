@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Home Agent — Google Antigravity &amp; Pi Inside Home Assistant</title>
   <meta name="description" content="Run Google Antigravity and Pi directly on your Home Assistant server. Edit automations, run backups, diagnose broken integrations, and control devices from your phone or browser — no open ports required." />
-  <meta property="og:title" content="Home Agent — Your Home Assistant, now with hands." />
-  <meta property="og:description" content="Go beyond MCP-only chatbots. Edit Home Assistant configuration, run backups, diagnose real issues, and control devices directly via Antigravity or PI WEB." />
+  <meta property="og:title" content="Home Agent — Control, configure, and fix Home Assistant from anywhere" />
+  <meta property="og:description" content="Run Google Antigravity and Pi directly on your Home Assistant server to edit configuration, run backups, diagnose real issues, and control devices from your phone or browser." />
   <meta property="og:type" content="website" />
   <link rel="icon" type="image/png" href="assets/home-agent-logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -68,10 +68,9 @@
       <div class="container hero-grid">
         <div>
           <p class="hero-eyebrow">Home Assistant App · Open Source</p>
-          <h1 class="hero-title">Your Home Assistant, now with hands.</h1>
+          <h1 class="hero-title">Control, configure, and fix Home Assistant from anywhere.</h1>
           <p class="hero-lead">
-            Most AI integrations can only toggle switches through a narrow API.
-            <strong>Home Agent</strong> runs Google Antigravity and Pi directly on your Home Assistant server — so you can edit configuration, run backups, diagnose broken integrations, and control devices from your phone or browser.
+            <strong>Home Agent</strong> runs Google Antigravity and Pi directly on your Home Assistant server — so your agent can edit configuration files, run backups, diagnose broken integrations, and control devices from your phone or browser.
           </p>
 
           <div class="hero-ctas">
@@ -147,7 +146,7 @@
           <p class="section-eyebrow">The Core Difference</p>
           <h2 class="section-title">Why an on-server agent beats MCP-only apps</h2>
           <p class="section-lead">
-            MCP connectors let an outside chatbot poke at Home Assistant over an API. That works for turning on a lamp — until you want to fix a broken automation, take a backup first, or figure out why an integration crashed at 2 AM. Home Agent lives right inside your Home Assistant server so it can finish the whole job.
+            MCP connectors only reach Home Assistant through an external API. That works for turning on a lamp — until you need to edit YAML, take a backup first, or inspect logs to see why an integration failed. Home Agent runs directly on your Home Assistant server so it can complete the whole task.
           </p>
         </div>
 
@@ -192,7 +191,7 @@
                 <tr>
                   <td class="col-task">Diagnose real failures &amp; logs</td>
                   <td class="col-mcp">
-                    <span class="cell-status"><span class="mark-no">✕</span><span>Blind to system logs, add-on crashes, and traces</span></span>
+                    <span class="cell-status"><span class="mark-no">✕</span><span>No access to system logs, add-on crashes, or automation traces</span></span>
                   </td>
                   <td class="col-home-agent">
                     <span class="cell-status"><span class="mark-yes">✓</span><span>Reads Core &amp; Supervisor logs, automation traces, and repairs to pinpoint root causes</span></span>
@@ -201,7 +200,7 @@
                 <tr>
                   <td class="col-task">See the dashboards it builds</td>
                   <td class="col-mcp">
-                    <span class="cell-status"><span class="mark-no">✕</span><span>Guesses layout from code without ever viewing the page</span></span>
+                    <span class="cell-status"><span class="mark-no">✕</span><span>Cannot render or inspect the resulting page</span></span>
                   </td>
                   <td class="col-home-agent">
                     <span class="cell-status"><span class="mark-yes">✓</span><span>Optional companion browser photographs dashboards at phone, tablet &amp; TV sizes</span></span>
@@ -255,9 +254,9 @@
       <div class="container">
         <div class="section-head reveal">
           <p class="section-eyebrow">What You Can Do</p>
-          <h2 class="section-title">Everything from flipping a switch to fixing your server</h2>
+          <h2 class="section-title">Device control, config edits, backups, and diagnostics</h2>
           <p class="section-lead">
-            Talk to your Home Assistant setup in plain English — whether you just want the porch lights on or need to untangle a stubborn integration.
+            Manage Home Assistant in plain English — from everyday device actions to configuration changes and troubleshooting.
           </p>
         </div>
 
@@ -265,7 +264,7 @@
           <article class="cap-card reveal">
             <div>
               <div class="cap-kicker">Configuration &amp; Automations</div>
-              <h3>Change your config without wrestling YAML</h3>
+              <h3>Edit configuration and automations directly</h3>
               <p>Create new automations, clean up sprawling templates, build custom Lovelace dashboards, or tweak custom integrations. Home Agent checks syntax before reloading so your setup stays solid.</p>
             </div>
             <div class="cap-prompt">
@@ -289,7 +288,7 @@
           <article class="cap-card reveal">
             <div>
               <div class="cap-kicker">Real Diagnostics</div>
-              <h3>Find out why something actually broke</h3>
+              <h3>Diagnose issues from real logs and traces</h3>
               <p>When an automation stops firing or a sensor goes unavailable, Home Agent inspects live automation traces, Core logs, and Supervisor health to tell you the real cause — and fix it.</p>
             </div>
             <div class="cap-prompt">
@@ -396,8 +395,8 @@
           <div class="spotlight-card">
             <div class="spotlight-header">
               <div>
-                <h3>Built for Peace of Mind</h3>
-                <div class="spotlight-sub">Safe defaults from minute one</div>
+                <h3>Safe defaults and explicit approvals</h3>
+                <div class="spotlight-sub">Opt-in remote control from minute one</div>
               </div>
             </div>
             <p>Remote Control starts <strong>off</strong> until you click Sign in, and actions default to <strong>Request Review</strong> so nothing changes behind your back. Credentials stay isolated outside <code>/homeassistant</code>, Ingress locks out other containers, and built-in Git &amp; privacy guards stop secrets from ever leaking into public repos.</p>

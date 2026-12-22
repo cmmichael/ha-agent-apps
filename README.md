@@ -5,8 +5,8 @@
 <h1 align="center">HA Agent Apps</h1>
 
 <p align="center">
-  <strong>Your Home Assistant, now with hands.</strong><br />
-  Run <strong>Google Antigravity</strong> and <strong>Pi</strong> directly on your Home Assistant server — control devices, edit configuration, run backups, and diagnose real issues from your phone or browser.
+  <strong>Control, configure, back up, and troubleshoot Home Assistant from anywhere.</strong><br />
+  Run <strong>Google Antigravity</strong> and <strong>Pi</strong> directly on your Home Assistant server from your phone or browser — with zero open ports.
 </p>
 
 <p align="center">
@@ -34,7 +34,7 @@
 
 ## Why Home Agent instead of MCP-only apps?
 
-Standalone MCP connectors let an outside chatbot poke at Home Assistant through a narrow API. That works for turning on a lamp — until an automation breaks, you need to edit YAML, or you want a verified backup before touching your setup.
+Standalone MCP connectors only reach Home Assistant through an external API. That works for turning on a lamp — until an automation breaks, you need to edit YAML, or you want a verified backup before touching your setup.
 
 Because **Home Agent** runs right inside your Home Assistant server, your agent can do the entire job end-to-end:
 
@@ -43,8 +43,8 @@ Because **Home Agent** runs right inside your Home Assistant server, your agent 
 | **Control devices & check states** | Basic entity control via exposed API | Full device control, areas, scenes & live registries via Antigravity or Pi |
 | **Edit YAML, automations & dashboards** | No file access — copy-paste YAML by hand | Edits `/homeassistant` directly, validates syntax, and reloads safely |
 | **Run & verify backups** | No Supervisor access | Creates and verifies full Home Assistant backups on demand |
-| **Diagnose real failures** | Blind to logs, add-on crashes & traces | Reads Core/Supervisor logs, automation traces & repairs to find root causes |
-| **See the dashboards it builds** | Flies blind from code alone | Optional companion browser photographs phone, tablet & TV layouts |
+| **Diagnose real failures** | No access to logs, add-on crashes or traces | Reads Core/Supervisor logs, automation traces & repairs to find root causes |
+| **See the dashboards it builds** | Cannot render or inspect the page | Optional companion browser photographs phone, tablet & TV layouts |
 | **Remote access anywhere** | Often needs an open port or running laptop | Always-on Antigravity Web & Mobile (zero open ports) + PI WEB over HA Ingress |
 | **Approval controls** | All-or-nothing access token | Switch **Request Review**, **Auto**, or **Turbo** in one click + Git & privacy guards |
 
