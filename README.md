@@ -61,7 +61,7 @@ Home Assistant's built-in **MCP Server** integration exposes Assist-scoped devic
 
 | App | What it does |
 | :--- | :--- |
-| [**Home Agent**](home-agent/) | Dual-harness AI workbench combining **Google Antigravity** (one-click remote control from `antigravity.google.com` & Antigravity Mobile, zero open ports) and **Pi Coding Agent + PI WEB** (self-hosted multi-session web UI inside Home Assistant Ingress), configured 100% inside the Home Agent Web UI. |
+| [**Home Agent**](home-agent/) | Dual-harness AI workbench combining **Google Antigravity** (one-click remote control from `antigravity.google.com` & Antigravity Mobile with **Gemini, Claude, and ChatGPT** models, zero open ports) and **Pi Coding Agent + PI WEB** (self-hosted multi-session web UI inside Home Assistant Ingress), configured 100% inside the Home Agent Web UI. |
 | [**Playwright Browser**](playwright-browser/) | Optional companion headless Chromium App with WebGL support so Home Agent can screenshot and verify dashboards across phone, tablet, and TV sizes (`boot: manual`, started on demand, never exposed to your host network). |
 
 ---
@@ -71,7 +71,7 @@ Home Assistant's built-in **MCP Server** integration exposes Assist-scoped devic
 1. Click **Add Repository to Home Assistant** above (or go to **Settings → Apps → Install app → ⋮ → Repositories** and add `https://github.com/cmmichael/ha-agent-apps`).
 2. Install **Home Agent**, turn on **Start on boot**, **Watchdog**, **Auto update**, and **Show in sidebar**, then click **Start**.
 3. Open **Home Agent** from your Home Assistant sidebar:
-   - **Antigravity (Primary — one click):** Click **Sign in to Antigravity** (optionally keep **Run one-time audit and health check upon sign-in** checked). Once signed in, use **Antigravity Web** or **Antigravity Mobile** from anywhere with zero open ports.
+   - **Antigravity (Primary — one click):** Click **Sign in to Antigravity** (optionally keep **Run one-time audit and health check upon sign-in** checked). Once signed in, use **Gemini, Claude, and ChatGPT** models from **Antigravity Web** or **Antigravity Mobile** anywhere with zero open ports.
    - **PI WEB (Self-Hosted Alternative):** Switch to the **PI WEB** tab to use Gemini, Anthropic, OpenAI, OpenRouter, or local Ollama models directly inside Home Assistant Ingress.
    - **Settings:** Click **Settings** in the Home Agent topbar anytime — there is nothing to configure in Home Assistant's YAML Configuration tab.
 4. *(Optional)* Install **Playwright Browser** if you want your agent to visually inspect dashboards and custom web pages. Leave it on manual boot — Home Agent starts it automatically when needed.
