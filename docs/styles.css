@@ -318,6 +318,76 @@ code {
 
 /* ── Interactive Live Agent Showcase ─────────────────────────────────────── */
 
+.showcase-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.scenario-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 6px;
+  padding: 5px;
+  border-radius: 12px;
+  background: var(--canvas-subtle);
+  border: 1px solid var(--line);
+}
+
+.scenario-tab {
+  position: relative;
+  overflow: hidden;
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: 13px;
+  font-weight: 600;
+  padding: 8px 6px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+  text-align: center;
+}
+
+.scenario-tab:hover {
+  color: var(--ink);
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.scenario-tab.active {
+  color: var(--ink);
+  background: var(--surface);
+  border-color: var(--line);
+  box-shadow: 0 1px 3px rgba(17, 24, 39, 0.06);
+}
+
+.scenario-tab.active::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2.5px;
+  background: var(--accent);
+  transform-origin: left center;
+  animation: scenarioProgress var(--cycle-ms, 5000ms) linear forwards;
+}
+
+.showcase-wrap.paused .scenario-tab.active::after {
+  animation-play-state: paused;
+}
+
+@keyframes scenarioProgress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
 .showcase {
   background: var(--stage-bg);
   border-radius: var(--radius-lg);
@@ -383,43 +453,9 @@ code {
   white-space: nowrap;
 }
 
-.scenario-tabs {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
-  padding: 12px 14px;
-  border-bottom: 1px solid var(--stage-line);
-  background: rgba(255, 255, 255, 0.015);
-}
-
-.scenario-tab {
-  appearance: none;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--stage-muted);
-  font-size: 12.5px;
-  font-weight: 600;
-  padding: 8px 6px;
-  border-radius: 8px;
-  cursor: pointer;
-  transition: background 140ms ease, color 140ms ease, border-color 140ms ease;
-  text-align: center;
-}
-
-.scenario-tab:hover {
-  color: var(--stage-ink);
-  background: rgba(255, 255, 255, 0.05);
-}
-
-.scenario-tab.active {
-  color: #ffffff;
-  background: var(--stage-surface);
-  border-color: rgba(255, 255, 255, 0.14);
-}
-
 .showcase-body {
   padding: 20px 20px 22px;
-  min-height: 368px;
+  min-height: 356px;
   display: flex;
   flex-direction: column;
   gap: 15px;
@@ -1208,5 +1244,9 @@ code {
     opacity: 1;
     transform: none;
     transition: none;
+  }
+
+  .scenario-tab.active::after {
+    animation: none;
   }
 }

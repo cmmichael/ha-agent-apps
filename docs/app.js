@@ -57,20 +57,61 @@
     },
   };
 
+  const ORDER = ["devices", "config", "backup", "diagnose"];
+  const CYCLE_MS = 5000;
+  const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+  const wrapEl = document.getElementById("showcase-wrap");
   const tabs = document.querySelectorAll(".scenario-tab");
   const bodyEl = document.getElementById("showcase-body");
   const promptEl = document.getElementById("showcase-prompt");
   const stepsEl = document.getElementById("showcase-steps");
   const replyEl = document.getElementById("showcase-reply");
 
-  function renderScenario(key) {
+  let currentIdx = 0;
+  let cycleTimer = null;
+  let remainingMs = CYCLE_MS;
+  let cycleStartedAt = 0;
+  let paused = false;
+
+  if (wrapEl) {
+    wrapEl.style.setProperty("--cycle-ms", `${CYCLE_MS}ms`);
+  }
+
+  function clearCycleTimer() {
+    if (cycleTimer !== null) {
+      window.clearTimeout(cycleTimer);
+      cycleTimer = null;
+    }
+  }
+
+  function scheduleNext(delayMs) {
+    if (reducedMotion || paused) return;
+    clearCycleTimer();
+    remainingMs = delayMs;
+    cycleStartedAt = Date.now();
+    cycleTimer = window.setTimeout(() => {
+      currentIdx = (currentIdx + 1) % ORDER.length;
+      renderScenario(ORDER[currentIdx], true);
+    }, delayMs);
+  }
+
+  function renderScenario(key, restartTimer) {
     const item = SCENARIOS[key];
     if (!item || !bodyEl) return;
 
+    const idx = ORDER.indexOf(key);
+    if (idx !== -1) currentIdx = idx;
+
     tabs.forEach((btn) => {
       const active = btn.dataset.scenario === key;
-      btn.classList.toggle("active", active);
+      btn.classList.remove("active");
       btn.setAttribute("aria-selected", active ? "true" : "false");
+      if (active) {
+        // Force reflow so the bottom progress bar cleanly restarts on every switch
+        void btn.offsetWidth;
+        btn.classList.add("active");
+      }
     });
 
     bodyEl.classList.add("switching");
@@ -89,13 +130,43 @@
       replyEl.innerHTML = item.reply + (item.code ? `<div class="msg-code">${item.code}</div>` : "");
       bodyEl.classList.remove("switching");
     }, 110);
+
+    if (restartTimer) {
+      remainingMs = CYCLE_MS;
+      scheduleNext(CYCLE_MS);
+    }
+  }
+
+  function pauseCycle() {
+    if (paused || reducedMotion) return;
+    paused = true;
+    clearCycleTimer();
+    const elapsed = Date.now() - cycleStartedAt;
+    remainingMs = Math.max(400, remainingMs - elapsed);
+    if (wrapEl) wrapEl.classList.add("paused");
+  }
+
+  function resumeCycle() {
+    if (!paused || reducedMotion) return;
+    paused = false;
+    if (wrapEl) wrapEl.classList.remove("paused");
+    scheduleNext(remainingMs);
   }
 
   tabs.forEach((btn) => {
-    btn.addEventListener("click", () => renderScenario(btn.dataset.scenario));
+    btn.addEventListener("click", () => renderScenario(btn.dataset.scenario, true));
   });
 
-  renderScenario("devices");
+  if (wrapEl) {
+    wrapEl.addEventListener("mouseenter", pauseCycle);
+    wrapEl.addEventListener("mouseleave", resumeCycle);
+    wrapEl.addEventListener("focusin", pauseCycle);
+    wrapEl.addEventListener("focusout", (ev) => {
+      if (!wrapEl.contains(ev.relatedTarget)) resumeCycle();
+    });
+  }
+
+  renderScenario("devices", true);
 
   // Copy repository URL button
   const copyBtn = document.getElementById("btn-copy-repo");

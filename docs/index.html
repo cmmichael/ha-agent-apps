@@ -98,31 +98,7 @@
           </ul>
         </div>
 
-        <div class="showcase" aria-label="Interactive Home Agent example sessions">
-          <div class="showcase-bar">
-            <div class="showcase-identity">
-              <svg class="showcase-agy-mark" viewBox="-2 -2 20 19" fill="none" aria-hidden="true">
-                <defs>
-                  <clipPath id="agy-clip-hero-site">
-                    <path d="M14.0777 13.984C14.945 14.6345 16.2458 14.2008 15.0533 13.0084C11.476 9.53949 12.2349 0 7.79033 0C3.34579 0 4.10461 9.53949 0.527295 13.0084C-0.773543 14.3092 0.635692 14.6345 1.50293 13.984C4.86344 11.7076 4.64663 7.69664 7.79033 7.69664C10.934 7.69664 10.7172 11.7076 14.0777 13.984Z"/>
-                  </clipPath>
-                </defs>
-                <g clip-path="url(#agy-clip-hero-site)">
-                  <rect x="-1" y="-1" width="18" height="17" fill="#3186FF"/>
-                  <circle cx="2.0" cy="8.2" r="7.4" fill="url(#agy-g-green)"/>
-                  <circle cx="5.8" cy="1.2" r="6.4" fill="url(#agy-g-yellow)"/>
-                  <circle cx="13.2" cy="4.4" r="7.2" fill="url(#agy-g-red)"/>
-                  <circle cx="9.6" cy="13.6" r="7.2" fill="url(#agy-g-blue)"/>
-                </g>
-              </svg>
-              <div class="showcase-title-wrap">
-                <span class="showcase-title">Antigravity Remote</span>
-                <span class="showcase-sub">homeassistant · /homeassistant</span>
-              </div>
-            </div>
-            <span class="showcase-badge">Connected</span>
-          </div>
-
+        <div class="showcase-wrap" id="showcase-wrap" aria-label="Interactive Home Agent example sessions">
           <div class="scenario-tabs" role="tablist" aria-label="Example Home Agent tasks">
             <button class="scenario-tab active" type="button" role="tab" aria-selected="true" id="tab-devices" data-scenario="devices">Control</button>
             <button class="scenario-tab" type="button" role="tab" aria-selected="false" id="tab-config" data-scenario="config">Edit Config</button>
@@ -130,10 +106,36 @@
             <button class="scenario-tab" type="button" role="tab" aria-selected="false" id="tab-diagnose" data-scenario="diagnose">Diagnose</button>
           </div>
 
-          <div class="showcase-body" id="showcase-body" aria-live="polite">
-            <div class="msg-user" id="showcase-prompt"></div>
-            <div class="agent-steps" id="showcase-steps"></div>
-            <div class="msg-agent" id="showcase-reply"></div>
+          <div class="showcase">
+            <div class="showcase-bar">
+              <div class="showcase-identity">
+                <svg class="showcase-agy-mark" viewBox="-2 -2 20 19" fill="none" aria-hidden="true">
+                  <defs>
+                    <clipPath id="agy-clip-hero-site">
+                      <path d="M14.0777 13.984C14.945 14.6345 16.2458 14.2008 15.0533 13.0084C11.476 9.53949 12.2349 0 7.79033 0C3.34579 0 4.10461 9.53949 0.527295 13.0084C-0.773543 14.3092 0.635692 14.6345 1.50293 13.984C4.86344 11.7076 4.64663 7.69664 7.79033 7.69664C10.934 7.69664 10.7172 11.7076 14.0777 13.984Z"/>
+                    </clipPath>
+                  </defs>
+                  <g clip-path="url(#agy-clip-hero-site)">
+                    <rect x="-1" y="-1" width="18" height="17" fill="#3186FF"/>
+                    <circle cx="2.0" cy="8.2" r="7.4" fill="url(#agy-g-green)"/>
+                    <circle cx="5.8" cy="1.2" r="6.4" fill="url(#agy-g-yellow)"/>
+                    <circle cx="13.2" cy="4.4" r="7.2" fill="url(#agy-g-red)"/>
+                    <circle cx="9.6" cy="13.6" r="7.2" fill="url(#agy-g-blue)"/>
+                  </g>
+                </svg>
+                <div class="showcase-title-wrap">
+                  <span class="showcase-title">Antigravity Remote</span>
+                  <span class="showcase-sub">homeassistant · /homeassistant</span>
+                </div>
+              </div>
+              <span class="showcase-badge">Connected</span>
+            </div>
+
+            <div class="showcase-body" id="showcase-body" aria-live="polite">
+              <div class="msg-user" id="showcase-prompt"></div>
+              <div class="agent-steps" id="showcase-steps"></div>
+              <div class="msg-agent" id="showcase-reply"></div>
+            </div>
           </div>
         </div>
       </div>
