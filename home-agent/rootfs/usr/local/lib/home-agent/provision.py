@@ -12,7 +12,13 @@ import subprocess
 from dataclasses import dataclass
 from typing import Callable
 
-from config import VALID_AGY_PERMISSION_PRESETS, AppOptions, read_json_safe, write_json_atomic
+from config import (
+    DEFAULT_AGY_PERMISSION_PRESET,
+    VALID_AGY_PERMISSION_PRESETS,
+    AppOptions,
+    read_json_safe,
+    write_json_atomic,
+)
 
 LOG = logging.getLogger("home-agent.provision")
 
@@ -162,16 +168,15 @@ def sync_bundled_skills(paths: RuntimePaths) -> None:
             shutil.copytree(skill_dir, dst_dir, dirs_exist_ok=True)
 
 
-def resolve_agy_permission_preset(options: AppOptions, paths: RuntimePaths) -> str:
-    """Resolve effective host permission preset, honoring runtime UI overrides until App options change."""
+def resolve_agy_permission_preset(paths: RuntimePaths) -> str:
+    """Resolve the persisted Web UI host permission preset (defaulting to request-review)."""
     state_file = paths.state_dir / "agy-permission-preset.json"
     saved = read_json_safe(state_file, default={})
     if isinstance(saved, dict):
-        preset = str(saved.get("preset") or "").strip()
-        base_option = str(saved.get("base_option") or "").strip()
-        if preset in VALID_AGY_PERMISSION_PRESETS and base_option == options.agy_permission_preset:
+        preset = str(saved.get("preset") or "").strip().lower()
+        if preset in VALID_AGY_PERMISSION_PRESETS:
             return preset
-    return options.agy_permission_preset
+    return DEFAULT_AGY_PERMISSION_PRESET
 
 
 def apply_agy_permission_preset(options: AppOptions, paths: RuntimePaths, preset: str) -> dict[str, object]:
@@ -236,7 +241,7 @@ def configure_antigravity(options: AppOptions, paths: RuntimePaths) -> None:
     cfg["userSettings"] = user_settings
     write_json_atomic(cfg_path, cfg, mode=0o600)
 
-    effective_preset = resolve_agy_permission_preset(options, paths)
+    effective_preset = resolve_agy_permission_preset(paths)
     apply_agy_permission_preset(options, paths, effective_preset)
 
     mcp_path = paths.gemini_state / "config" / "mcp_config.json"

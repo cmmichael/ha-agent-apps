@@ -11,9 +11,6 @@ configuration:
   pi_web_allowed_hosts:
     name: PI WEB allowed hostnames
     description: Optional hostname allowlist for PI WEB (e.g. home.example.com). Leave empty to allow any hostname behind Home Assistant Ingress.
-  enable_agy_remote_control:
-    name: Enable Antigravity Remote Control
-    description: Automatically run the Antigravity shared server with Remote Control so you can drive this box from antigravity.google.com and Antigravity Mobile once signed in.
   agy_remote_name:
     name: Antigravity machine name
     description: Custom display name for this Home Assistant server in Antigravity Remote Control. Leave blank to use the host's hostname.
@@ -23,9 +20,6 @@ configuration:
   agy_default_mode:
     name: Antigravity default execution mode
     description: Default execution mode written for Antigravity CLI sessions (default, accept-edits, auto, or plan).
-  agy_permission_preset:
-    name: Antigravity host permission preset
-    description: Host-level default permission preset for Antigravity CLI & Remote Control on this Home Assistant server (request-review asks before tools/commands, auto sandboxes safe commands, turbo auto-approves all commands, file access, web, MCP tools, and artifacts without prompting).
   agy_default_model:
     name: Antigravity default model
     description: Optional default model override for Antigravity CLI (leave blank to use your account default).

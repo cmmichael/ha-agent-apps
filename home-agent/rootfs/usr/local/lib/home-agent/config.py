@@ -13,6 +13,7 @@ DEFAULT_OPTIONS_PATH = pathlib.Path("/data/options.json")
 VALID_DEFAULT_UIS = {"switcher", "pi_web", "agy_hub", "terminal"}
 VALID_AGY_MODES = {"default", "accept-edits", "auto", "plan"}
 VALID_AGY_PERMISSION_PRESETS = {"request-review", "auto", "turbo"}
+DEFAULT_AGY_PERMISSION_PRESET = "request-review"
 VALID_THEMES = {"dark", "light"}
 
 
@@ -22,11 +23,9 @@ class AppOptions:
     working_directory: str = "/homeassistant"
     enable_pi_web: bool = True
     pi_web_allowed_hosts: tuple[str, ...] = ()
-    enable_agy_remote_control: bool = False
     agy_remote_name: str = ""
     enable_agy_hub: bool = False
     agy_default_mode: str = "default"
-    agy_permission_preset: str = "request-review"
     agy_default_model: str = ""
     auto_seed_welcome: bool = True
     gemini_api_key: str = ""
@@ -123,10 +122,6 @@ def load_options(path: pathlib.Path = DEFAULT_OPTIONS_PATH) -> AppOptions:
     if agy_mode not in VALID_AGY_MODES:
         agy_mode = "default"
 
-    agy_preset = str(raw.get("agy_permission_preset") or "request-review").strip()
-    if agy_preset not in VALID_AGY_PERMISSION_PRESETS:
-        agy_preset = "request-review"
-
     theme = str(raw.get("terminal_theme") or "dark").strip()
     if theme not in VALID_THEMES:
         theme = "dark"
@@ -136,11 +131,9 @@ def load_options(path: pathlib.Path = DEFAULT_OPTIONS_PATH) -> AppOptions:
         working_directory=working_directory,
         enable_pi_web=_as_bool(raw.get("enable_pi_web"), True),
         pi_web_allowed_hosts=_as_str_tuple(raw.get("pi_web_allowed_hosts")),
-        enable_agy_remote_control=_as_bool(raw.get("enable_agy_remote_control"), False),
         agy_remote_name=str(raw.get("agy_remote_name") or "").strip(),
         enable_agy_hub=_as_bool(raw.get("enable_agy_hub"), False),
         agy_default_mode=agy_mode,
-        agy_permission_preset=agy_preset,
         agy_default_model=str(raw.get("agy_default_model") or "").strip(),
         auto_seed_welcome=_as_bool(raw.get("auto_seed_welcome"), True),
         gemini_api_key=str(raw.get("gemini_api_key") or "").strip(),

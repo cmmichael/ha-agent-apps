@@ -19,7 +19,13 @@ import urllib.request
 from typing import Any, Callable
 
 from browser_discovery import probe_browser_status
-from config import VALID_AGY_PERMISSION_PRESETS, AppOptions, read_json_safe, write_json_atomic
+from config import (
+    DEFAULT_AGY_PERMISSION_PRESET,
+    VALID_AGY_PERMISSION_PRESETS,
+    AppOptions,
+    read_json_safe,
+    write_json_atomic,
+)
 from provision import (
     DEFAULT_AGENTS_USER_CONTENT,
     RuntimePaths,
@@ -542,7 +548,7 @@ class HomeAgentSupervisor:
         self._agy_welcome_proc: subprocess.Popen[str] | None = None
         self._agy_welcome_thread: threading.Thread | None = None
         self.agy_remote_enabled = self._load_agy_remote_enabled()
-        self.agy_permission_preset = resolve_agy_permission_preset(options, paths)
+        self.agy_permission_preset = resolve_agy_permission_preset(paths)
         self.browser_status: dict[str, Any] = {
             "state": "unknown",
             "slug": None,
@@ -561,8 +567,6 @@ class HomeAgentSupervisor:
         self._http_server: http.server.ThreadingHTTPServer | None = None
 
     def _load_agy_remote_enabled(self) -> bool:
-        if self.options.enable_agy_remote_control:
-            return True
         saved = read_json_safe(self._agy_rc_state_file, default={})
         if isinstance(saved, dict) and isinstance(saved.get("enabled"), bool):
             return bool(saved["enabled"])
@@ -594,7 +598,7 @@ class HomeAgentSupervisor:
         try:
             write_json_atomic(
                 self._agy_preset_state_file,
-                {"preset": clean, "base_option": self.options.agy_permission_preset},
+                {"preset": clean},
                 mode=0o600,
             )
         except OSError as exc:
@@ -1299,7 +1303,7 @@ class HomeAgentSupervisor:
                             except OSError as exc:
                                 LOG.warning("Could not inspect/remove %s during reset: %s", user_notes, exc)
 
-                default_preset = self.options.agy_permission_preset
+                default_preset = DEFAULT_AGY_PERMISSION_PRESET
                 for step_name, fn in (
                     ("persistent links", lambda: setup_persistent_links(self.paths)),
                     ("antigravity config", lambda: configure_antigravity(self.options, self.paths)),

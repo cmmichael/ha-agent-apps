@@ -259,11 +259,7 @@ class TestFirstRun(unittest.TestCase):
             tmp_path = pathlib.Path(tmp)
             opts_path = tmp_path / "options.json"
             opts_path.write_text(
-                json.dumps({
-                    "working_directory": str(tmp_path / "ha"),
-                    "enable_agy_remote_control": False,
-                    "agy_permission_preset": "request-review",
-                }),
+                json.dumps({"working_directory": str(tmp_path / "ha")}),
                 encoding="utf-8",
             )
             env = {
@@ -305,16 +301,12 @@ class TestFirstRun(unittest.TestCase):
             state_dir.mkdir(parents=True)
             (state_dir / "agy-remote-control.json").write_text(json.dumps({"enabled": True}), encoding="utf-8")
             (state_dir / "agy-permission-preset.json").write_text(
-                json.dumps({"preset": "auto", "base_option": "request-review"}),
+                json.dumps({"preset": "auto"}),
                 encoding="utf-8",
             )
             opts_path = tmp_path / "options.json"
             opts_path.write_text(
-                json.dumps({
-                    "working_directory": str(tmp_path / "ha"),
-                    "enable_agy_remote_control": False,
-                    "agy_permission_preset": "request-review",
-                }),
+                json.dumps({"working_directory": str(tmp_path / "ha")}),
                 encoding="utf-8",
             )
             env = {
@@ -411,13 +403,13 @@ class TestFirstRun(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp, _MockEnvServers(secret_sup) as srv:
             tmp_path = pathlib.Path(tmp)
+            state_dir = tmp_path / "data" / "state"
+            state_dir.mkdir(parents=True)
+            # Even with turbo preset active in Web UI state, seed-agy MUST enforce strict no-tools settings on CLI
+            (state_dir / "agy-permission-preset.json").write_text(json.dumps({"preset": "turbo"}), encoding="utf-8")
             opts_path = tmp_path / "options.json"
-            # Even with turbo preset configured, seed-agy MUST enforce strict no-tools settings on CLI
             opts_path.write_text(
-                json.dumps({
-                    "working_directory": str(tmp_path / "ha"),
-                    "agy_permission_preset": "turbo",
-                }),
+                json.dumps({"working_directory": str(tmp_path / "ha")}),
                 encoding="utf-8",
             )
             env_overrides = {

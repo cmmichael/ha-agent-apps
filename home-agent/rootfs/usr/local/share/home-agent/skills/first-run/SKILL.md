@@ -36,7 +36,7 @@ Check `remote_setup` in the diagnostic output and only walk through unconfigured
 1. **Antigravity Remote Control (`antigravity.google.com` + Antigravity Mobile iOS/Android):**
    - Outbound-only tunnel (zero inbound ports), opt-in by default.
    - If `enabled` is `true` and `signed_in` is `true` (or `state` is `"running"`), simply confirm it is active in one line (noting the current `permission_preset`) — do not repeat opt-in steps.
-   - Otherwise, explain the one-click flow: open **Home Agent** in the Home Assistant sidebar, click **Sign in to Antigravity**, and complete the Google sign-in link in the embedded terminal (Remote Control starts automatically and persists across restarts). Users can also toggle **Host Default Permission Preset** (`request-review`, `auto`, or `turbo`) from the same tab or configure `enable_agy_remote_control: true` in Home Assistant **Configuration**.
+   - Otherwise, explain the one-click flow: open **Home Agent** in the Home Assistant sidebar, click **Sign in to Antigravity**, and complete the Google sign-in link in the embedded terminal (Remote Control starts automatically and persists across restarts). Users can also pause/resume Remote Control and switch **Host Default Permission Preset** (`request-review`, `auto`, or `turbo`) directly from the same Web UI tab.
 
 2. **PI WEB via Home Assistant Ingress (`/pi/`, optional secondary workspace):**
    - Already inherits existing Home Assistant remote access (Nabu Casa, Tailscale, Cloudflare Tunnel, or reverse proxy) with zero extra ports.

@@ -153,7 +153,7 @@ class TestSupervisor(unittest.TestCase):
                 data_dir=pathlib.Path(tmp) / "data",
                 run_dir=pathlib.Path(tmp) / "run",
             )
-            sup = HomeAgentSupervisor(AppOptions(enable_agy_remote_control=False), paths, pathlib.Path(tmp) / "nginx.conf")
+            sup = HomeAgentSupervisor(AppOptions(), paths, pathlib.Path(tmp) / "nginx.conf")
             self.assertFalse(sup.status_snapshot()["harnesses"]["antigravity"]["remote_control_enabled"])
 
             signed_out_auth = {"signed_in": False, "account": "", "auth_method": ""}
@@ -169,7 +169,7 @@ class TestSupervisor(unittest.TestCase):
             self.assertEqual(res["status"]["harnesses"]["antigravity"]["remote_control_state"], "awaiting_login")
 
             # Persisted across supervisor re-instantiation
-            sup2 = HomeAgentSupervisor(AppOptions(enable_agy_remote_control=False), paths, pathlib.Path(tmp) / "nginx.conf")
+            sup2 = HomeAgentSupervisor(AppOptions(), paths, pathlib.Path(tmp) / "nginx.conf")
             self.assertTrue(sup2.agy_remote_enabled)
 
             # Pausing disables Remote Control and persists disabled state
@@ -202,7 +202,7 @@ class TestSupervisor(unittest.TestCase):
                 data_dir=pathlib.Path(tmp) / "data",
                 run_dir=pathlib.Path(tmp) / "run",
             )
-            sup = HomeAgentSupervisor(AppOptions(agy_permission_preset="request-review"), paths, pathlib.Path(tmp) / "nginx.conf")
+            sup = HomeAgentSupervisor(AppOptions(), paths, pathlib.Path(tmp) / "nginx.conf")
             self.assertEqual(sup.status_snapshot()["harnesses"]["antigravity"]["permission_preset"], "request-review")
             self.assertNotIn("--dangerously-skip-permissions", sup._agy_rc_cmd())
 
@@ -217,13 +217,13 @@ class TestSupervisor(unittest.TestCase):
             self.assertTrue(settings["allowNonWorkspaceAccess"])
             self.assertEqual(settings["artifactReviewPolicy"], "always-proceed")
 
-            # Persists across restarts while App option remains unchanged
-            sup2 = HomeAgentSupervisor(AppOptions(agy_permission_preset="request-review"), paths, pathlib.Path(tmp) / "nginx.conf")
+            # Persists across restarts cleanly via /data/state/agy-permission-preset.json
+            sup2 = HomeAgentSupervisor(AppOptions(), paths, pathlib.Path(tmp) / "nginx.conf")
             self.assertEqual(sup2.agy_permission_preset, "turbo")
             self.assertIn("--dangerously-skip-permissions", sup2._agy_rc_cmd())
 
-            # Changing the HA App option overrides prior runtime UI toggle
-            sup3 = HomeAgentSupervisor(AppOptions(agy_permission_preset="auto"), paths, pathlib.Path(tmp) / "nginx.conf")
+            sup2.set_agy_permission_preset("auto")
+            sup3 = HomeAgentSupervisor(AppOptions(), paths, pathlib.Path(tmp) / "nginx.conf")
             self.assertEqual(sup3.agy_permission_preset, "auto")
             self.assertNotIn("--dangerously-skip-permissions", sup3._agy_rc_cmd())
 
@@ -327,7 +327,7 @@ class TestSupervisor(unittest.TestCase):
             paths.git_state.mkdir(parents=True, exist_ok=True)
             (paths.git_state / "config").write_text("[user]\n\tname = demo\n", encoding="utf-8")
 
-            opts = AppOptions(working_directory=str(workdir), agy_permission_preset="request-review")
+            opts = AppOptions(working_directory=str(workdir))
             # Generate AGENTS.user.md via sync_agent_instructions and append just ONE rule (5 lines total — Opus #1)
             sync_agent_instructions(opts, paths)
             user_notes = workdir / ".home-agent" / "AGENTS.user.md"

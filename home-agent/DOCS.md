@@ -16,7 +16,7 @@ On the **Home Agent** info page (**Settings → Apps → Home Agent**), enable t
 3. An embedded terminal opens automatically running `agy login --no-browser` inside a sticky `tmux` session. Open the sign-in link in your browser, approve your Google Account, and paste the code into the terminal.
 4. Once sign-in succeeds, Home Agent seeds a one-time, read-only **Welcome & Home Assistant Audit** conversation on fresh installs (when no saved conversations exist yet and `auto_seed_welcome` is enabled), starts `agy --remote-control server run`, and moves the setup terminal into the background. Click **Open Antigravity Web ↗** (`https://antigravity.google.com`) or connect from **Antigravity Mobile** (iOS & Android).
 
-You can pause/resume Remote Control, switch the **Host Default Permission Preset** (**Request Review**, **Auto**, or **⚡ Turbo**), **Sign out**, or use **Reset all** (to sign out and purge onboarding conversations and app-created state under `/data/state/` while preserving `/homeassistant` files, custom `AGENTS.user.md`, and `public-hygiene-denylist.txt`) directly from the Home Agent UI without editing YAML or restarting the App. You can also set `agy_permission_preset: turbo` in the Home Assistant **Configuration** tab to make **Turbo** the host default on boot (`always-proceed` for tools/artifacts, non-workspace access, and `--dangerously-skip-permissions` on the Remote Control server), or set `auto_seed_welcome: false` to disable automatic first-sign-in audit seeding.
+You can pause/resume Remote Control, switch the **Host Default Permission Preset** (**Request Review**, **Auto**, or **⚡ Turbo**), **Sign out**, or use **Reset all** (to sign out and purge onboarding conversations and app-created state under `/data/state/` while preserving `/homeassistant` files, custom `AGENTS.user.md`, and `public-hygiene-denylist.txt`) directly from the Home Agent Web UI — changes persist across restarts with no YAML edits or App restarts required. (Set `auto_seed_welcome: false` in the Home Assistant **Configuration** tab if you want to disable automatic first-sign-in audit seeding.)
 
 ## 3. PI WEB (Secondary Workspace)
 
@@ -36,6 +36,6 @@ Home Agent writes `/homeassistant/.home-agent/AGENTS.md` on every start with liv
 ## Security Notes
 
 - Ingress port `8099` only accepts connections from Home Assistant Supervisor (`172.30.32.2`) and container loopback (`127.0.0.1` / `::1`).
-- Antigravity Remote Control stays disabled until you explicitly click **Sign in to Antigravity** (or set `enable_agy_remote_control: true`), `agy_default_mode` defaults to `default`, and `agy_permission_preset` defaults to `request-review` (interactive confirmation). **Turbo** is strictly opt-in.
+- Antigravity Remote Control stays disabled until you explicitly click **Sign in to Antigravity** in the Web UI, `agy_default_mode` defaults to `default`, and the host permission preset defaults to **Request Review** (interactive confirmation). **Turbo** is strictly opt-in from the Web UI.
 - Persistent credentials live under `/data/state/` rather than `/homeassistant/`, keeping them out of Git repositories in `/homeassistant/`.
 - `ha-git-guard install` refuses to overwrite an existing `core.hooksPath` in `/homeassistant` unless `--force` is passed.

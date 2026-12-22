@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.6] - 2026-12-22
+
+### Changed
+- **Web-UI-only runtime controls (single source of truth):** Removed duplicate `enable_agy_remote_control` and `agy_permission_preset` options from Home Assistant's App **Configuration** tab (`config.yaml` / `translations/en.yaml`). Both controls are now managed exclusively from the **Home Agent** Web UI (persisted in `/data/state/agy-remote-control.json` and `/data/state/agy-permission-preset.json`, defaulting to Remote Control disabled and `request-review` on fresh installs or after **Reset all**) so the Configuration tab and Web UI can never drift out of sync.
+
 ## [0.1.5] - 2026-12-22
 
 ### Added

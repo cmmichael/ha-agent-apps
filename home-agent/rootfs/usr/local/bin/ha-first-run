@@ -198,16 +198,13 @@ def _git_repo_info(work_dir: pathlib.Path) -> dict[str, Any]:
 
 
 def _resolve_agy_remote_enabled(
-    options: AppOptions,
     data_dir: pathlib.Path,
     live_agy: dict[str, Any],
 ) -> bool:
-    """Resolve effective Antigravity Remote Control state across live status, options, and UI state."""
+    """Resolve effective Antigravity Remote Control state from live status or persisted Web UI state."""
     if isinstance(live_agy.get("remote_control_enabled"), bool):
         return bool(live_agy["remote_control_enabled"])
     if str(live_agy.get("remote_control_state") or "").strip().lower() == "running":
-        return True
-    if options.enable_agy_remote_control:
         return True
     saved = read_json_safe(data_dir / "state" / "agy-remote-control.json", default={})
     if isinstance(saved, dict) and isinstance(saved.get("enabled"), bool):
@@ -216,15 +213,14 @@ def _resolve_agy_remote_enabled(
 
 
 def _resolve_agy_permission_preset(
-    options: AppOptions,
     data_dir: pathlib.Path,
     live_agy: dict[str, Any],
 ) -> str:
-    """Resolve effective host-default Antigravity permission preset across live status and persisted state."""
+    """Resolve effective host-default Antigravity permission preset from live status or persisted Web UI state."""
     live_preset = str(live_agy.get("permission_preset") or "").strip().lower()
     if live_preset:
         return live_preset
-    return resolve_agy_permission_preset(options, RuntimePaths(data_dir=data_dir))
+    return resolve_agy_permission_preset(RuntimePaths(data_dir=data_dir))
 
 
 def collect_self_diag(
@@ -269,8 +265,8 @@ def collect_self_diag(
         rc, _ = _run_quick(["agy", "login", "--status"])
         agy_signed_in = rc == 0
 
-    agy_remote_enabled = _resolve_agy_remote_enabled(options, data_dir, live_agy)
-    agy_permission_preset = _resolve_agy_permission_preset(options, data_dir, live_agy)
+    agy_remote_enabled = _resolve_agy_remote_enabled(data_dir, live_agy)
+    agy_permission_preset = _resolve_agy_permission_preset(data_dir, live_agy)
 
     gh_rc, _ = _run_quick(["gh", "auth", "status"])
     gh_authenticated = gh_rc == 0
@@ -631,7 +627,7 @@ def build_remote_setup_summary(self_diag: dict[str, Any], hass_diag: dict[str, A
                 else (
                     "Click 'Sign in to Antigravity' in the Home Agent sidebar (or run `agy login --no-browser` in Terminal) to link your Google Account."
                     if agy["remote_control_enabled"]
-                    else "Opt-in: click 'Sign in to Antigravity' in the Home Agent sidebar (or set `enable_agy_remote_control: true` in Home Agent Configuration)."
+                    else "Opt-in: open Home Agent in the sidebar and click 'Sign in to Antigravity'."
                 )
             ),
         },

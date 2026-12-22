@@ -123,11 +123,16 @@ class TestProvision(unittest.TestCase):
             self.assertEqual(agy_settings["toolPermission"], "request-review")
 
     def test_agy_turbo_and_auto_permission_presets(self) -> None:
+        from config import write_json_atomic
+        from provision import resolve_agy_permission_preset
+
         with tempfile.TemporaryDirectory() as tmp:
             paths = self._make_paths(tmp)
             setup_persistent_links(paths)
+            self.assertEqual(resolve_agy_permission_preset(paths), "request-review")
 
-            configure_antigravity(AppOptions(agy_permission_preset="turbo", working_directory="/homeassistant"), paths)
+            write_json_atomic(paths.state_dir / "agy-permission-preset.json", {"preset": "turbo"})
+            configure_antigravity(AppOptions(working_directory="/homeassistant"), paths)
             turbo = read_json_safe(paths.gemini_state / "antigravity-cli/settings.json")
             self.assertEqual(turbo["toolPermission"], "always-proceed")
             self.assertTrue(turbo["allowNonWorkspaceAccess"])
@@ -136,12 +141,17 @@ class TestProvision(unittest.TestCase):
             self.assertEqual(turbo["agentMode"], "accept-edits")
             self.assertIn("/homeassistant", turbo["trustedWorkspaces"])
 
-            configure_antigravity(AppOptions(agy_permission_preset="auto"), paths)
+            write_json_atomic(paths.state_dir / "agy-permission-preset.json", {"preset": "auto"})
+            configure_antigravity(AppOptions(), paths)
             auto = read_json_safe(paths.gemini_state / "antigravity-cli/settings.json")
             self.assertEqual(auto["toolPermission"], "proceed-in-sandbox")
             self.assertFalse(auto["allowNonWorkspaceAccess"])
             self.assertTrue(auto["enableTerminalSandbox"])
             self.assertEqual(auto["agentMode"], "auto")
+
+            # Invalid persisted preset safely falls back to request-review
+            write_json_atomic(paths.state_dir / "agy-permission-preset.json", {"preset": "bogus"})
+            self.assertEqual(resolve_agy_permission_preset(paths), "request-review")
 
     def test_instructions_preserve_user_file(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
