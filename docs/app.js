@@ -1,5 +1,25 @@
 (() => {
   const SCENARIOS = {
+    dashboards: {
+      prompt:
+        "Build a 3D Three.js floorplan dashboard under /local/floorplan/ wired to my live lights and sensors, and verify the tablet render.",
+      steps: [
+        { label: "Built /homeassistant/www/floorplan/index.html", detail: "Three.js + HA WS" },
+        { label: "Verified 1280×800 WebGL screenshot", detail: "0 JS errors" },
+      ],
+      reply:
+        "<p>Your interactive <strong>3D Three.js Floorplan</strong> is live at <code>/local/floorplan/</code> and pinned to your sidebar:</p>",
+      visual:
+        '<div class="hero-fp-card">' +
+        '  <img class="fp-img" src="assets/threejs-floorplan.jpg" alt="3D Three.js floorplan rendered by Home Agent" width="1200" height="675" />' +
+        '  <span class="fp-mini-tag on" style="left: 25%; top: 53%;"><span class="fp-mini-dot"></span>Living Room</span>' +
+        '  <span class="fp-mini-tag on" style="left: 42%; top: 30%;"><span class="fp-mini-dot"></span>Kitchen</span>' +
+        '  <span class="fp-mini-tag on" style="left: 71%; top: 23%;"><span class="fp-mini-dot"></span>Patio</span>' +
+        '  <span class="fp-mini-tag on" style="left: 52%; top: 83%;"><span class="fp-mini-dot"></span>Office</span>' +
+        '  <span class="hero-fp-badge">WebGL · 1280×800 ✓</span>' +
+        "</div>",
+      code: null,
+    },
     devices: {
       prompt:
         "Turn off the downstairs lights, arm night mode, and tell me if any doors are still unlocked.",
@@ -12,21 +32,6 @@
         "<p>Downstairs lights are off and <strong>Night Mode</strong> is armed.</p>" +
         "<p>One heads-up: <strong>Back Porch Door</strong> is still unlocked (battery 84%). Want me to lock it now?</p>",
       code: null,
-    },
-    dashboards: {
-      prompt:
-        "Build a custom 3D WebGL floorplan dashboard under /local/floorplan/ wired to my live lights and temps, and verify tablet + TV layouts.",
-      steps: [
-        { label: "Built /homeassistant/www/floorplan/index.html", detail: "WebGL + HA WS" },
-        { label: "Added Lovelace sidebar panel", detail: "live" },
-        { label: "Verified 1280×800 & 1920×1080 renders", detail: "0 JS errors" },
-      ],
-      reply:
-        "<p>Your custom <strong>3D Floorplan</strong> dashboard is live at <code>/local/floorplan/</code> and pinned to your Home Assistant sidebar.</p>" +
-        "<p>Rendered cleanly in headless WebGL with live room toggles and zero overlapping labels.</p>",
-      code:
-        '<span class="add">+ /local/floorplan/index.html</span> <span class="muted">(Three.js + HA WebSocket)</span>\n' +
-        '<span class="add">+ ha-browser shot</span> <span class="muted">1280×800 ✓ · 1920×1080 ✓ · WebGL ✓</span>',
     },
     config: {
       prompt:
@@ -72,8 +77,8 @@
     },
   };
 
-  const ORDER = ["devices", "dashboards", "config", "backup", "diagnose"];
-  const CYCLE_MS = 5000;
+  const ORDER = ["dashboards", "devices", "config", "backup", "diagnose"];
+  const CYCLE_MS = 5500;
   const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const wrapEl = document.getElementById("showcase-wrap");
@@ -123,7 +128,6 @@
       btn.classList.remove("active");
       btn.setAttribute("aria-selected", active ? "true" : "false");
       if (active) {
-        // Force reflow so the bottom progress bar cleanly restarts on every switch
         void btn.offsetWidth;
         btn.classList.add("active");
       }
@@ -142,7 +146,10 @@
         )
         .join("");
 
-      replyEl.innerHTML = item.reply + (item.code ? `<div class="msg-code">${item.code}</div>` : "");
+      replyEl.innerHTML =
+        item.reply +
+        (item.visual || "") +
+        (item.code ? `<div class="msg-code">${item.code}</div>` : "");
       bodyEl.classList.remove("switching");
     }, 110);
 
@@ -181,7 +188,27 @@
     });
   }
 
-  renderScenario("devices", true);
+  renderScenario("dashboards", true);
+
+  // Interactive room light toggles on the 3D Three.js floorplan mock
+  const fpStage = document.getElementById("fp-interactive-stage");
+  const fpCounter = document.getElementById("fp-lights-counter");
+  if (fpStage) {
+    const zones = fpStage.querySelectorAll(".fp-zone");
+    const syncCount = () => {
+      if (!fpCounter) return;
+      const count = fpStage.querySelectorAll(".fp-zone.on").length;
+      fpCounter.textContent = `${count} ${count === 1 ? "light" : "lights"} on · Click rooms`;
+    };
+    zones.forEach((zone) => {
+      zone.addEventListener("click", () => {
+        const isOn = zone.classList.toggle("on");
+        zone.setAttribute("aria-pressed", isOn ? "true" : "false");
+        syncCount();
+      });
+    });
+    syncCount();
+  }
 
   // Copy repository URL button
   const copyBtn = document.getElementById("btn-copy-repo");

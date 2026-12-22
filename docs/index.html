@@ -101,8 +101,8 @@
 
         <div class="showcase-wrap" id="showcase-wrap" aria-label="Interactive Home Agent example sessions">
           <div class="scenario-tabs" role="tablist" aria-label="Example Home Agent tasks">
-            <button class="scenario-tab active" type="button" role="tab" aria-selected="true" id="tab-devices" data-scenario="devices">Control</button>
-            <button class="scenario-tab" type="button" role="tab" aria-selected="false" id="tab-dashboards" data-scenario="dashboards">Dashboards</button>
+            <button class="scenario-tab active" type="button" role="tab" aria-selected="true" id="tab-dashboards" data-scenario="dashboards">Dashboards</button>
+            <button class="scenario-tab" type="button" role="tab" aria-selected="false" id="tab-devices" data-scenario="devices">Control</button>
             <button class="scenario-tab" type="button" role="tab" aria-selected="false" id="tab-config" data-scenario="config">Edit Config</button>
             <button class="scenario-tab" type="button" role="tab" aria-selected="false" id="tab-backup" data-scenario="backup">Backups</button>
             <button class="scenario-tab" type="button" role="tab" aria-selected="false" id="tab-diagnose" data-scenario="diagnose">Diagnose</button>
@@ -325,22 +325,42 @@
                 <span class="mini-title">Home Overview · Lovelace Sections</span>
                 <span class="mini-pill">YAML / UI</span>
               </div>
-              <div class="mini-lovelace-grid">
-                <div class="mini-tile active">
-                  <div class="mini-tile-k">Living Room</div>
-                  <div class="mini-tile-v">72°F · 4 lights</div>
-                </div>
-                <div class="mini-tile">
-                  <div class="mini-tile-k">Solar + Grid</div>
-                  <div class="mini-tile-v">4.8 kW</div>
-                </div>
-                <div class="mini-tile">
-                  <div class="mini-tile-k">Front Door</div>
-                  <div class="mini-tile-v">Locked</div>
-                </div>
-                <div class="mini-tile">
-                  <div class="mini-tile-k">EV Charger</div>
-                  <div class="mini-tile-v">82% · Ready</div>
+              <div class="mini-lovelace-canvas">
+                <div class="mini-lovelace-grid">
+                  <div class="mini-tile active">
+                    <div class="mini-tile-top">
+                      <span class="mini-dot warm"></span>
+                      <span class="mini-tile-k">Living Room</span>
+                    </div>
+                    <div class="mini-tile-v">72°F · 4 lights on</div>
+                    <div class="mini-slider"><span style="width: 74%"></span></div>
+                  </div>
+                  <div class="mini-tile">
+                    <div class="mini-tile-top">
+                      <span class="mini-dot solar"></span>
+                      <span class="mini-tile-k">Solar + Grid</span>
+                    </div>
+                    <div class="mini-tile-v">4.8 kW exporting</div>
+                    <div class="mini-spark">
+                      <span style="height: 36%"></span><span style="height: 52%"></span><span style="height: 70%"></span><span style="height: 90%"></span><span style="height: 82%"></span><span style="height: 64%"></span>
+                    </div>
+                  </div>
+                  <div class="mini-tile">
+                    <div class="mini-tile-top">
+                      <span class="mini-dot ok"></span>
+                      <span class="mini-tile-k">Security &amp; Locks</span>
+                    </div>
+                    <div class="mini-tile-v">All doors locked</div>
+                    <div class="mini-tile-sub">Front · Back · Garage</div>
+                  </div>
+                  <div class="mini-tile">
+                    <div class="mini-tile-top">
+                      <span class="mini-dot blue"></span>
+                      <span class="mini-tile-k">EV Charger</span>
+                    </div>
+                    <div class="mini-tile-v">82% · Ready</div>
+                    <div class="mini-slider blue"><span style="width: 82%"></span></div>
+                  </div>
                 </div>
               </div>
             </div>
@@ -352,35 +372,50 @@
           </article>
 
           <article class="dash-card reveal">
-            <div class="dash-preview dash-preview-webgl" aria-hidden="true">
+            <div class="dash-preview dash-preview-webgl">
               <div class="mini-bar">
-                <span class="mini-title">/local/floorplan/ · Custom HTML + WebGL</span>
-                <span class="mini-pill ok">WebGL · 1280×800</span>
+                <span class="mini-title">/local/floorplan/ · Three.js WebGL</span>
+                <span class="mini-pill ok" id="fp-lights-counter">4 lights on · Click rooms</span>
               </div>
-              <svg class="floorplan-svg" viewBox="0 0 360 144" fill="none" xmlns="http://www.w3.org/2000/svg">
-                <!-- Subtle isometric 3D floorplan illustration -->
-                <polygon points="180,18 320,66 180,126 40,78" fill="#182234" stroke="#334563" stroke-width="1.2"/>
-                <!-- Living room warm glow -->
-                <polygon points="180,18 256,44 184,78 108,52" fill="rgba(251,191,36,0.16)" stroke="#fbbf24" stroke-width="1.2"/>
-                <!-- Kitchen cool glow -->
-                <polygon points="256,44 320,66 248,98 184,78" fill="rgba(56,189,248,0.14)" stroke="#38bdf8" stroke-width="1.2"/>
-                <!-- Bedroom dim zone -->
-                <polygon points="108,52 184,78 112,104 40,78" fill="rgba(148,163,184,0.08)" stroke="#475569" stroke-width="1"/>
-                <!-- Patio / office -->
-                <polygon points="184,78 248,98 180,126 112,104" fill="rgba(52,211,153,0.12)" stroke="#34d399" stroke-width="1.1"/>
-                <!-- Live sensor pins -->
-                <circle cx="182" cy="48" r="4" fill="#fbbf24"/>
-                <text x="191" y="51" fill="#f8fafc" font-family="JetBrains Mono, monospace" font-size="9.5">Living · 72°F</text>
-                <circle cx="250" cy="70" r="4" fill="#38bdf8"/>
-                <text x="214" y="84" fill="#bae6fd" font-family="JetBrains Mono, monospace" font-size="9">Kitchen · On</text>
-                <circle cx="180" cy="102" r="4" fill="#34d399"/>
-                <text x="148" y="116" fill="#a7f3d0" font-family="JetBrains Mono, monospace" font-size="9">Office · 420W</text>
-              </svg>
+              <div class="fp-stage" id="fp-interactive-stage">
+                <img class="fp-img" src="assets/threejs-floorplan.jpg" alt="Interactive 3D Three.js smart-home floorplan dashboard" width="1200" height="675" />
+
+                <button class="fp-zone on" type="button" style="left: 25%; top: 53%;" data-room="Living Room" aria-pressed="true">
+                  <span class="fp-glow"></span>
+                  <span class="fp-puck"></span>
+                  <span class="fp-label">Living Room</span>
+                </button>
+                <button class="fp-zone on" type="button" style="left: 42%; top: 31%;" data-room="Kitchen" aria-pressed="true">
+                  <span class="fp-glow"></span>
+                  <span class="fp-puck"></span>
+                  <span class="fp-label">Kitchen</span>
+                </button>
+                <button class="fp-zone" type="button" style="left: 56%; top: 51%;" data-room="Dining" aria-pressed="false">
+                  <span class="fp-glow"></span>
+                  <span class="fp-puck"></span>
+                  <span class="fp-label">Dining</span>
+                </button>
+                <button class="fp-zone on" type="button" style="left: 71%; top: 23%;" data-room="Patio" aria-pressed="true">
+                  <span class="fp-glow"></span>
+                  <span class="fp-puck"></span>
+                  <span class="fp-label">Patio</span>
+                </button>
+                <button class="fp-zone on" type="button" style="left: 51%; top: 83%;" data-room="Office" aria-pressed="true">
+                  <span class="fp-glow"></span>
+                  <span class="fp-puck"></span>
+                  <span class="fp-label">Office</span>
+                </button>
+                <button class="fp-zone" type="button" style="left: 77%; top: 68%;" data-room="Bedroom" aria-pressed="false">
+                  <span class="fp-glow"></span>
+                  <span class="fp-puck"></span>
+                  <span class="fp-label">Bedroom</span>
+                </button>
+              </div>
             </div>
             <div class="dash-copy">
               <div class="cap-kicker">Full Web Stack · /local/</div>
-              <h3>Custom HTML, JS &amp; 3D WebGL dashboards</h3>
-              <p>Build bespoke wall-tablet control panels, interactive Canvas/SVG floorplans, or 3D WebGL visualizations talking directly to Home Assistant's WebSocket API — and verify every screen size with headless Chromium.</p>
+              <h3>Custom HTML, JS &amp; 3D Three.js WebGL dashboards</h3>
+              <p>Build interactive 3D floorplans with live lighting, room controls, sensor overlays, and custom wall-tablet UIs talking directly to Home Assistant's WebSocket API — and verify every viewport with headless Chromium.</p>
             </div>
           </article>
         </div>
