@@ -108,6 +108,13 @@ def handle(conn):
             msg = json.loads(payload.decode("utf-8"))
             if msg.get("type") == "auth" and msg.get("access_token") == TOKEN:
                 ws_send(conn, json.dumps({"type": "auth_ok", "ha_version": "2026.12"}))
+                while True:
+                    try:
+                        op, _frame = ws_read(conn)
+                        if op == 0x8:
+                            break
+                    except EOFError:
+                        break
             else:
                 ws_send(conn, json.dumps({"type": "auth_invalid", "message": "bad token"}))
             return
@@ -383,6 +390,7 @@ window.__relayTest = (async () => {{
       }}
     }};
     ws.onerror = () => reject(new Error('WS error'));
+    ws.onclose = () => reject(new Error('WS closed before result'));
   }});
 
   const haystack = [
