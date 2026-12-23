@@ -26,7 +26,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-MIT-0b74de.svg" alt="License: MIT" /></a>
   <a href="https://github.com/cmmichael/ha-agent-apps/actions/workflows/lint.yml"><img src="https://github.com/cmmichael/ha-agent-apps/actions/workflows/lint.yml/badge.svg" alt="Lint" /></a>
-  <a href="https://github.com/cmmichael/ha-agent-apps/actions/workflows/test.yml"><img src="https://github.com/cmmichael/ha-agent-apps/actions/workflows/test.yml/badge.svg" alt="Tests" /></a>
+  <a href="https://github.com/cmmichael/ha-agent-apps/actions/workflows/tests.yml"><img src="https://github.com/cmmichael/ha-agent-apps/actions/workflows/tests.yml/badge.svg" alt="Tests" /></a>
   <a href="https://github.com/cmmichael/ha-agent-apps/actions/workflows/docker-smoke.yml"><img src="https://github.com/cmmichael/ha-agent-apps/actions/workflows/docker-smoke.yml/badge.svg" alt="Docker Smoke Test" /></a>
 </p>
 
