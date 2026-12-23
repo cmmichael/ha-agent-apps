@@ -175,12 +175,16 @@ def parse_options(raw: dict[str, Any], *, base: AppOptions | None = None) -> App
     if theme not in VALID_THEMES:
         theme = "dark"
 
+    raw_remote_name = str(merged.get("agy_remote_name") or "")
+    agy_remote_name = "".join(ch if ch.isprintable() and ch not in "\r\n\t" else " " for ch in raw_remote_name).strip()
+    agy_remote_name = " ".join(agy_remote_name.split())[:64]
+
     return AppOptions(
         default_ui=default_ui,
         working_directory=working_directory,
         enable_pi_web=_as_bool(merged.get("enable_pi_web"), True),
         pi_web_allowed_hosts=_as_str_tuple(merged.get("pi_web_allowed_hosts")),
-        agy_remote_name=str(merged.get("agy_remote_name") or "").strip(),
+        agy_remote_name=agy_remote_name,
         enable_agy_hub=_as_bool(merged.get("enable_agy_hub"), False),
         agy_default_mode=agy_mode,
         agy_default_model=str(merged.get("agy_default_model") or "").strip(),

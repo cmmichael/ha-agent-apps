@@ -106,6 +106,12 @@ class TestConfig(unittest.TestCase):
                 self.assertEqual(reloaded.terminal_theme, "dark")
                 self.assertEqual(reloaded.agy_remote_name, "web-ui-ha")
 
+    def test_agy_remote_name_sanitization(self) -> None:
+        opts = parse_options({"agy_remote_name": "  Main\n\tHouse   HA (Garage)  "})
+        self.assertEqual(opts.agy_remote_name, "Main House HA (Garage)")
+        long_opts = parse_options({"agy_remote_name": "x" * 100})
+        self.assertEqual(len(long_opts.agy_remote_name), 64)
+
 
 if __name__ == "__main__":
     unittest.main()

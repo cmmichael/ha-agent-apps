@@ -1,5 +1,10 @@
 # Changelog
 
+## [0.1.11] - 2026-12-23
+
+### Added
+- **Inline Antigravity Device Name editor in Web UI:** Made the device name badge (which defaults to the Home Assistant host name such as `homeassistant`) directly editable on the **Google Antigravity** card and clarified the **Device name** setting in the **Settings** modal. Saving updates `userSettings.cliRemoteControlHostname` in `~/.gemini/config/config.json`, safely re-writes it after stopping the running Remote Control process, and restarts Remote Control live so the new name appears immediately under **All devices** in Antigravity Web & Mobile (clearing it reverts to the host default).
+
 ## [0.1.10] - 2026-12-22
 
 ### Fixed

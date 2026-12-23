@@ -744,8 +744,12 @@ class TestSupervisor(unittest.TestCase):
             self.assertNotIn("AIzaSuperSecretTestKey", str(res))
             self.assertEqual(res["status"]["theme"], "light")
             self.assertEqual(res["status"]["hostname"], "living-room-ha")
+            self.assertEqual(res["status"]["custom_hostname"], "living-room-ha")
+            self.assertTrue(bool(res["status"]["default_hostname"]))
             self.assertTrue((paths.state_dir / "settings.json").is_file())
             self.assertEqual((paths.state_dir / "settings.json").stat().st_mode & 0o777, 0o600)
+            agy_user_cfg = json.loads((paths.gemini_state / "config" / "config.json").read_text(encoding="utf-8"))
+            self.assertEqual(agy_user_cfg["userSettings"]["cliRemoteControlHostname"], "living-room-ha")
 
             # Updating another field preserves stored key; clearing model removes it from agy settings.json
             res2 = sup.update_settings({"agy_default_model": "", "terminal_font_size": 16})
@@ -754,10 +758,30 @@ class TestSupervisor(unittest.TestCase):
             agy_cfg = json.loads((paths.gemini_state / "antigravity-cli" / "settings.json").read_text(encoding="utf-8"))
             self.assertNotIn("model", agy_cfg)
 
+            # Inline device rename while Remote Control is live stops old RC, writes cliRemoteControlHostname, and restarts RC
+            from unittest import mock
+
+            sup.agy_remote_enabled = True
+            sup.agy_signed_in = True
+            old_rc = mock.MagicMock()
+            new_rc = mock.MagicMock()
+            sup.agy_rc_proc = old_rc
+            with mock.patch.object(sup, "_ensure_agy_rc_proc", return_value=new_rc):
+                res_rename = sup.update_settings({"agy_remote_name": "Home Assistant (Main)"})
+            old_rc.stop.assert_called_once()
+            new_rc.tick.assert_called_once()
+            self.assertEqual(res_rename["status"]["hostname"], "Home Assistant (Main)")
+            self.assertEqual(res_rename["status"]["custom_hostname"], "Home Assistant (Main)")
+            agy_user_cfg2 = json.loads((paths.gemini_state / "config" / "config.json").read_text(encoding="utf-8"))
+            self.assertEqual(agy_user_cfg2["userSettings"]["cliRemoteControlHostname"], "Home Assistant (Main)")
+
             # Reset defaults restores defaults and clears stored key
+            sup.agy_rc_proc = None
             res3 = sup.update_settings({}, reset_defaults=True)
             self.assertEqual(res3["settings"]["terminal_theme"], "dark")
             self.assertFalse(res3["settings"]["gemini_api_key_set"])
+            self.assertEqual(res3["status"]["custom_hostname"], "")
+            self.assertEqual(res3["status"]["hostname"], res3["status"]["default_hostname"])
 
 
 if __name__ == "__main__":

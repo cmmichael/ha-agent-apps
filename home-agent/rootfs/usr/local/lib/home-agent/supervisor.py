@@ -1223,6 +1223,8 @@ class HomeAgentSupervisor:
             return {
                 "app_version": self.app_version,
                 "hostname": self.hostname,
+                "default_hostname": socket.gethostname(),
+                "custom_hostname": self.options.agy_remote_name,
                 "working_directory": self.options.working_directory,
                 "default_ui": self.options.default_ui,
                 "theme": self.options.terminal_theme,
@@ -1656,6 +1658,10 @@ class HomeAgentSupervisor:
                         restart_rc = self.agy_remote_enabled and self.agy_signed_in and not self._resetting
                 if old_rc is not None:
                     old_rc.stop(grace_s=4.0)
+                    try:
+                        configure_antigravity(new_opts, self.paths)
+                    except Exception as exc:
+                        LOG.warning("Could not re-write antigravity config after Remote Control stop: %s", exc)
                 if restart_rc:
                     now = time.monotonic()
                     with self.lock:

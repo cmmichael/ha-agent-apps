@@ -744,6 +744,120 @@
       font-family: var(--mono);
     }
 
+    .device-chip-btn {
+      appearance: none;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 3px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--text-secondary);
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.3;
+      cursor: pointer;
+      transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+      max-width: 100%;
+    }
+
+    .device-chip-btn:hover {
+      background: var(--surface-hover, rgba(148, 163, 184, 0.14));
+      border-color: var(--accent);
+      color: var(--text);
+    }
+
+    .device-chip-btn svg {
+      width: 12px;
+      height: 12px;
+      flex-shrink: 0;
+      opacity: 0.72;
+    }
+
+    .device-chip-btn:hover svg {
+      opacity: 1;
+      color: var(--accent);
+    }
+
+    .device-chip-name {
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 210px;
+    }
+
+    .device-rename-form {
+      display: none;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+      margin-top: 8px;
+    }
+
+    .device-rename-form.open {
+      display: flex;
+    }
+
+    .device-rename-input {
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      border: 1px solid var(--accent);
+      background: var(--surface-subtle);
+      color: var(--text);
+      font-family: var(--mono);
+      font-size: 12.5px;
+      min-width: 190px;
+      max-width: 260px;
+      outline: none;
+    }
+
+    .device-rename-input:focus {
+      box-shadow: 0 0 0 2px rgba(56, 189, 248, 0.22);
+    }
+
+    .device-rename-btn {
+      appearance: none;
+      height: 30px;
+      padding: 0 10px;
+      border-radius: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      border: 1px solid var(--border);
+      background: var(--surface-subtle);
+      color: var(--text-secondary);
+      transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+    }
+
+    .device-rename-btn:hover:not(:disabled) {
+      color: var(--text);
+      border-color: var(--muted);
+    }
+
+    .device-rename-btn.primary {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+
+    .device-rename-btn.primary:hover:not(:disabled) {
+      filter: brightness(1.08);
+      color: #ffffff;
+    }
+
+    .device-rename-btn:disabled {
+      opacity: 0.6;
+      cursor: default;
+    }
+
+    .device-rename-hint {
+      flex-basis: 100%;
+      font-size: 11.5px;
+      color: var(--muted);
+    }
+
     .status-badge {
       display: inline-flex;
       align-items: center;
@@ -1276,6 +1390,7 @@
       .user-email { max-width: 220px; }
       .user-chip .meta-sep { display: none; }
       .user-chip .meta-muted { flex-basis: 100%; padding-left: 30px; margin-top: -3px; }
+      .user-chip .device-chip-btn { margin-left: 30px; }
       .settings-grid { grid-template-columns: 1fr; }
       .settings-foot { flex-direction: column; align-items: stretch; gap: 10px; }
       .settings-foot-right { justify-content: flex-end; }
@@ -1849,8 +1964,37 @@
                       <span class="avatar-circle" id="agy-avatar">G</span>
                       <span class="user-email" id="agy-account-label">Signed in</span>
                       <span class="meta-sep">·</span>
-                      <span class="meta-muted" id="agy-hostname-inline">homeassistant</span>
+                      <button class="device-chip-btn" id="btn-agy-rename-device" type="button" title="Rename device shown in Antigravity Web & Mobile">
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
+                          <line x1="8" y1="21" x2="16" y2="21"/>
+                          <line x1="12" y1="17" x2="12" y2="21"/>
+                        </svg>
+                        <span class="device-chip-name" id="agy-hostname-inline">homeassistant</span>
+                        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                          <path d="M12 20h9"/>
+                          <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"/>
+                        </svg>
+                      </button>
                     </div>
+                    <form class="device-rename-form" id="agy-rename-form" autocomplete="off">
+                      <input
+                        class="device-rename-input"
+                        id="agy-rename-input"
+                        type="text"
+                        maxlength="64"
+                        autocomplete="off"
+                        spellcheck="false"
+                        data-1p-ignore="true"
+                        data-lpignore="true"
+                        data-bwignore="true"
+                        placeholder="Host default (homeassistant)"
+                        aria-label="Antigravity device name"
+                      />
+                      <button class="device-rename-btn primary" id="btn-agy-rename-save" type="submit">Save</button>
+                      <button class="device-rename-btn" id="btn-agy-rename-cancel" type="button">Cancel</button>
+                      <span class="device-rename-hint">Shown under <strong>All devices</strong> in Antigravity Web &amp; Mobile. Leave blank to use the host name.</span>
+                    </form>
                   </div>
                 </div>
 
@@ -1862,6 +2006,10 @@
 
               <div class="inline-banner ok" id="agy-done-notice">
                 <span>Signed in and connected — the setup terminal moved to the background (sticky <code>tmux</code> session) while Remote Control stays live.</span>
+              </div>
+
+              <div class="inline-banner ok" id="agy-rename-notice">
+                <span id="agy-rename-notice-text"></span>
               </div>
 
               <div class="inline-banner err" id="agy-error-banner">
@@ -2039,8 +2187,9 @@
           <div class="settings-section-title">Antigravity</div>
           <div class="settings-grid">
             <div class="setting-field">
-              <label class="setting-label" for="set-agy-remote-name">Machine name</label>
-              <input class="setting-input" id="set-agy-remote-name" type="text" autocomplete="off" spellcheck="false" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" placeholder="Host default" />
+              <label class="setting-label" for="set-agy-remote-name">Device name</label>
+              <input class="setting-input" id="set-agy-remote-name" type="text" maxlength="64" autocomplete="off" spellcheck="false" data-1p-ignore="true" data-lpignore="true" data-bwignore="true" placeholder="Host default" />
+              <span class="setting-hint">Shown under All devices in Antigravity Web &amp; Mobile (blank = host name).</span>
             </div>
             <div class="setting-field">
               <label class="setting-label" for="set-agy-default-mode">Default execution mode</label>
@@ -2180,6 +2329,9 @@
         logoutConfirmTimer: null,
         resetting: false,
         auditOptTouched: false,
+        renameOpen: false,
+        renameSaving: false,
+        renameNoticeTimer: null,
       };
 
       const tabs = document.querySelectorAll(".tab");
@@ -2198,10 +2350,18 @@
       const signedInView = document.getElementById("agy-signed-in-view");
       const setupDrawer = document.getElementById("agy-setup-drawer");
       const doneNotice = document.getElementById("agy-done-notice");
+      const renameNotice = document.getElementById("agy-rename-notice");
+      const renameNoticeText = document.getElementById("agy-rename-notice-text");
       const resetNotice = document.getElementById("agy-reset-notice");
       const chkAutoSeedWelcome = document.getElementById("chk-auto-seed-welcome");
       const errorBanner = document.getElementById("agy-error-banner");
       const errorText = document.getElementById("agy-error-text");
+
+      const btnRenameDevice = document.getElementById("btn-agy-rename-device");
+      const renameForm = document.getElementById("agy-rename-form");
+      const renameInput = document.getElementById("agy-rename-input");
+      const btnRenameSave = document.getElementById("btn-agy-rename-save");
+      const btnRenameCancel = document.getElementById("btn-agy-rename-cancel");
 
       const btnSetup = document.getElementById("btn-agy-setup");
       const btnSetupLabel = document.getElementById("btn-agy-setup-label");
@@ -2336,6 +2496,91 @@
       function closeResetModal() {
         if (state.resetting) return;
         resetModal.classList.remove("open");
+      }
+
+      function showRenameNotice(msg) {
+        if (state.renameNoticeTimer) {
+          clearTimeout(state.renameNoticeTimer);
+          state.renameNoticeTimer = null;
+        }
+        if (!msg) {
+          renameNotice.classList.remove("show");
+          renameNoticeText.textContent = "";
+          return;
+        }
+        renameNoticeText.textContent = msg;
+        renameNotice.classList.add("show");
+        state.renameNoticeTimer = setTimeout(() => {
+          renameNotice.classList.remove("show");
+          state.renameNoticeTimer = null;
+        }, 7000);
+      }
+
+      function openDeviceRename() {
+        if (state.renameSaving) return;
+        const st = state.status || {};
+        const defaultHost = (st.default_hostname || "homeassistant").trim();
+        const customHost = typeof st.custom_hostname === "string" ? st.custom_hostname.trim() : "";
+        const currentHost = (st.hostname || defaultHost).trim();
+        renameInput.placeholder = "Host default (" + defaultHost + ")";
+        renameInput.value = customHost || currentHost;
+        state.renameOpen = true;
+        renameForm.classList.add("open");
+        renameInput.focus();
+        renameInput.select();
+      }
+
+      function closeDeviceRename() {
+        if (state.renameSaving) return;
+        state.renameOpen = false;
+        renameForm.classList.remove("open");
+      }
+
+      async function saveDeviceRename(ev) {
+        if (ev) ev.preventDefault();
+        if (state.renameSaving) return;
+        const st = state.status || {};
+        const defaultHost = (st.default_hostname || "homeassistant").trim();
+        let nextName = (renameInput.value || "").trim();
+        if (nextName === defaultHost) {
+          nextName = "";
+        }
+        state.renameSaving = true;
+        showError("");
+        renameInput.disabled = true;
+        btnRenameSave.disabled = true;
+        btnRenameCancel.disabled = true;
+        btnRenameSave.textContent = "Saving…";
+        try {
+          const resp = await fetch("api/settings", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ agy_remote_name: nextName }),
+          });
+          const data = await resp.json();
+          if (!resp.ok || !data.ok) {
+            showError(data.error || "Could not update device name.");
+            return;
+          }
+          if (data.status) {
+            renderStatus(data.status);
+          }
+          const finalName = (data.status?.hostname || nextName || defaultHost).trim();
+          state.renameOpen = false;
+          renameForm.classList.remove("open");
+          showRenameNotice(
+            'Device name set to "' + finalName + '" — Remote Control reconnected with the new name.'
+          );
+        } catch (err) {
+          console.error("Failed to rename Antigravity device", err);
+          showError("Could not reach Home Agent to update device name.");
+        } finally {
+          state.renameSaving = false;
+          renameInput.disabled = false;
+          btnRenameSave.disabled = false;
+          btnRenameCancel.disabled = false;
+          btnRenameSave.textContent = "Save";
+        }
       }
 
       async function launchOneClickSetup(forceLogin) {
@@ -2699,9 +2944,14 @@
 
           const account = (agy.account || "").trim();
           const method = (agy.auth_method || "").trim();
+          const defaultHost = (status.default_hostname || "homeassistant").trim();
           document.getElementById("agy-avatar").textContent = initialsFromAccount(account || method);
           document.getElementById("agy-account-label").textContent = account || (method ? "Signed in (" + method + ")" : "Google Account");
           document.getElementById("agy-hostname-inline").textContent = hostname;
+          const setRemoteNameInput = document.getElementById("set-agy-remote-name");
+          if (setRemoteNameInput) {
+            setRemoteNameInput.placeholder = "Host default (" + defaultHost + ")";
+          }
 
           const activeTurns = agy.stats?.active_turns;
           const activeConvs = agy.stats?.conversations_active;
@@ -2949,6 +3199,12 @@
       btnResume.addEventListener("click", () => toggleRemoteControl(true));
       btnPause.addEventListener("click", () => toggleRemoteControl(false));
       btnLogout.addEventListener("click", handleSignOutClick);
+      btnRenameDevice.addEventListener("click", () => {
+        if (state.renameOpen) closeDeviceRename();
+        else openDeviceRename();
+      });
+      renameForm.addEventListener("submit", saveDeviceRename);
+      btnRenameCancel.addEventListener("click", closeDeviceRename);
       btnSettings.addEventListener("click", openSettingsModal);
       btnSettingsClose.addEventListener("click", closeSettingsModal);
       btnSettingsCancel.addEventListener("click", closeSettingsModal);
@@ -2983,6 +3239,7 @@
         if (ev.key === "Escape") {
           if (settingsModal.classList.contains("open")) closeSettingsModal();
           else if (resetModal.classList.contains("open")) closeResetModal();
+          else if (state.renameOpen) closeDeviceRename();
         }
       });
       document.getElementById("btn-hide-setup").addEventListener("click", () => hideSetupDrawer(false));
