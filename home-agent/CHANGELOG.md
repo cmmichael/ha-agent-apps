@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.1.12] - 2026-12-29
+
+### Added
+- **In-app Logs & Diagnostics modal (`GET /api/logs`, `POST /api/services/restart`):** Inspect live redacted logs for Supervisor, Antigravity Remote, Antigravity Hub, PI WEB Sessiond/Server, Terminal (`ttyd`), and Nginx directly from the Home Agent topbar, copy logs, and restart individual services without restarting the App.
+- **Companion Tools card & Browser Start (`POST /api/browser/start`):** Surfaces live **Playwright Browser** and **Home Assistant MCP** status on the Antigravity card with a one-click **Start / Test** button.
+- **Skip Audit button (`POST /api/agy/skip-welcome`):** Lets you skip an in-progress one-time Welcome Audit and bring Antigravity Remote Control online immediately.
+- **PI WEB auth setup banner:** Guides you directly to Web UI **Settings** (Gemini API key) or **Terminal** (`pi` → `/login`) whenever no Pi provider credentials are configured yet.
+- **Automatic live `AGENTS.user.md` sync & `ha-first-run sync-instructions`:** Edits to `/homeassistant/.home-agent/AGENTS.user.md` now propagate automatically into live `agy` and `pi` instruction files within seconds.
+- **CLI upgrades:** Added `ha-git-guard status` and `ha-git-guard uninstall`, `ha-ws --result-only` and `--events N`, `ha-public-hygiene --include-live-ha`, and multi-arch GHCR release workflow (`.github/workflows/publish-images.yml`).
+
+### Security
+- **Headless browser relay & CDP hardening (`browser_relay.py`, `browser_cdp.py`):** Blocked Supervisor API path traversal (`/api/hassio*`, `/api/supervisor*`, encoded dot-segments/slashes/NUL), enforced WebSocket frame reassembly & fail-closed non-JSON/binary handling in read-only mode, checked `Origin` vs `Host` against CSRF/CSWSH, rewrote redirect `Location` headers, enforced overlap-safe SSE token scrubbing, and blocked loopback CDP ports (`9222`/`9223`) even when `browser_allow_external` is enabled.
+- **Public PR hygiene parser overhaul (`ha-public-hygiene`):** Replaced backtracking shell regexes with quote-aware shell segment parsing and cumulative `cd` tracking so compound commands cannot bypass `/homeassistant` scoping; expanded coverage to `gh pr merge/close`, `gh issue close`, `gh gist edit`, `gh repo create`, `-fbody=`, `-F key=@file`, `< file`, per-commit outgoing diffs, AWS/GitLab/Slack tokens, and rounded+truncated GPS prefixes.
+- **Git guard & state permissions:** Hardened `ha-git-guard` to handle submodules, symlinks, BOM/multi-doc YAML, expanded `.storage/` & secret patterns, and existing executable `.git/hooks/pre-commit` hooks; locked `/data/state` and sensitive subdirectories to `0700`; validated `working_directory` and `extra_npm_packages`; disabled `agy` runtime self-updates (`AGY_CLI_DISABLE_AUTO_UPDATE=1`) under read-only `/usr/local/bin`.
+
+### Fixed
+- **Supervisor, provisioning & shutdown reliability:** Added `tini` as PID 1, parallel clean shutdown (`agy server stop` + unconditional `tmux` cleanup), `sessiond.sock` readiness polling before starting `pi-web-server`, single-flight background probes for `agy` and browser status, automatic 120s cooldown retry for failed services, atomic file writes across all generated configs/instructions, `/homeassistant/** rwlk` in AppArmor for `git gc`/`repack`, non-blocking boot when `extra_npm_packages` is configured, and `409 Conflict` / strict JSON validation on supervisor API mutations.
+- **Web UI fixes:** Fixed default device hostname placeholder (`data.default_hostname`), `failed` status dot precedence, mutually exclusive Antigravity buttons, global dismissible error banner, `/switcher/` base path handling, Settings load guard & Firefox Gemini key masking, tab keyboard navigation & modal focus restoration, and mobile layout polish.
+- **Headless browser UX (`ha-browser`):** Added Shadow-DOM-aware `--wait-selector` and layout checks, `Proxy`-based clock freeze, `Target.setAutoAttach` worker/popup allowlist enforcement, fast C-backed Pillow visual diffing, Promise `--wait-js`, font+2×rAF settle, and `SIGTERM` tab cleanup.
+
 ## [0.1.11] - 2026-12-23
 
 ### Added

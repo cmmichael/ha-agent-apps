@@ -2,6 +2,9 @@ configuration:
   enable_webgl:
     name: Enable software WebGL (SwiftShader/ANGLE)
     description: Launch Chromium with ANGLE SwiftShader software rendering so WebGL and 3D canvases render instead of appearing blank.
+  idle_timeout_minutes:
+    name: Idle auto-shutdown (minutes)
+    description: Automatically stop Chromium after this many minutes with no active CDP connections to reclaim RAM on small hosts. Set to 0 to stay running indefinitely.
   extra_chromium_args:
     name: Extra Chromium flags
     description: Optional additional command-line flags passed to headless Chromium.

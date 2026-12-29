@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import logging
 import os
 import pathlib
+import re
+import shutil
 import tempfile
 from typing import Any
+
+LOG = logging.getLogger("home-agent.config")
 
 DEFAULT_SETTINGS_PATH = pathlib.Path("/data/state/settings.json")
 LEGACY_OPTIONS_PATH = pathlib.Path("/data/options.json")
@@ -17,6 +22,7 @@ VALID_AGY_MODES = {"default", "accept-edits", "auto", "plan"}
 VALID_AGY_PERMISSION_PRESETS = {"request-review", "auto", "turbo"}
 DEFAULT_AGY_PERMISSION_PRESET = "turbo"
 VALID_THEMES = {"dark", "light"}
+NPM_PACKAGE_SPEC_RE = re.compile(r"^(?:@[a-z0-9._-]+/)?[a-z0-9._-]+(?:@[A-Za-z0-9._^~>=<+-]+)?$", re.IGNORECASE)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -83,6 +89,29 @@ def _as_str_tuple(value: Any) -> tuple[str, ...]:
     return tuple(cleaned)
 
 
+def validate_working_directory(raw_path: str) -> str:
+    """Validate that a user-supplied working_directory is a safe, existing absolute directory."""
+    text = str(raw_path or "").strip()
+    if not text or "\x00" in text:
+        raise ValueError("Working directory must be a non-empty absolute path.")
+    p = pathlib.Path(text)
+    if not p.is_absolute():
+        raise ValueError(f"Working directory must be an absolute path: {text!r}")
+    if ".." in p.parts:
+        raise ValueError(f"Working directory must not contain '..' segments: {text!r}")
+    if not p.is_dir():
+        raise ValueError(f"Working directory does not exist or is not a directory: {text!r}")
+    return str(p)
+
+
+def validate_npm_package_spec(spec: str) -> bool:
+    """Return True if `spec` is a safe npm package identifier (rejecting flags/shell chars)."""
+    cleaned = str(spec or "").strip()
+    if not cleaned or cleaned.startswith("-") or len(cleaned) > 160:
+        return False
+    return bool(NPM_PACKAGE_SPEC_RE.match(cleaned))
+
+
 def read_json_safe(path: pathlib.Path, default: Any = None) -> Any:
     """Read JSON from disk, returning `default` on missing or invalid JSON."""
     try:
@@ -92,15 +121,14 @@ def read_json_safe(path: pathlib.Path, default: Any = None) -> Any:
         return {} if default is None else default
 
 
-def write_json_atomic(path: pathlib.Path, data: Any, mode: int = 0o644) -> None:
-    """Atomically write formatted JSON to `path`, creating parent directories."""
+def write_text_atomic(path: pathlib.Path, content: str, mode: int = 0o644) -> None:
+    """Atomically write UTF-8 text to `path`, creating parent directories."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
     tmp_path = pathlib.Path(tmp_name)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(data, handle, indent=2, sort_keys=True)
-            handle.write("\n")
+            handle.write(content)
             handle.flush()
             os.fsync(handle.fileno())
         os.chmod(tmp_path, mode)
@@ -108,6 +136,12 @@ def write_json_atomic(path: pathlib.Path, data: Any, mode: int = 0o644) -> None:
     except Exception:
         tmp_path.unlink(missing_ok=True)
         raise
+
+
+def write_json_atomic(path: pathlib.Path, data: Any, mode: int = 0o644) -> None:
+    """Atomically write formatted JSON to `path`, creating parent directories."""
+    rendered = json.dumps(data, indent=2, sort_keys=True) + "\n"
+    write_text_atomic(path, rendered, mode=mode)
 
 
 def options_to_dict(options: AppOptions, *, include_secrets: bool = False) -> dict[str, Any]:
@@ -208,6 +242,25 @@ def save_options(options: AppOptions, path: pathlib.Path = DEFAULT_SETTINGS_PATH
     write_json_atomic(path, options_to_dict(options, include_secrets=True), mode=0o600)
 
 
+def _read_settings_file(path: pathlib.Path) -> dict[str, Any]:
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            data = json.load(handle)
+        if isinstance(data, dict):
+            return data
+        LOG.warning("Settings file %s did not contain a JSON object; using defaults", path)
+    except json.JSONDecodeError as exc:
+        LOG.warning("Corrupt settings JSON in %s (%s); preserving backup and using defaults", path, exc)
+        backup = path.with_name(f"{path.name}.corrupt")
+        try:
+            shutil.copy2(path, backup)
+        except OSError:
+            pass
+    except OSError as exc:
+        LOG.warning("Could not read settings file %s (%s); using defaults", path, exc)
+    return {}
+
+
 def load_options(
     path: pathlib.Path | None = None,
     *,
@@ -215,13 +268,12 @@ def load_options(
 ) -> AppOptions:
     """Load Home Agent settings from Web UI state, migrating legacy HA options.json once if present."""
     if path is not None:
-        raw = read_json_safe(path, default={})
-        return parse_options(raw if isinstance(raw, dict) else {})
+        raw = _read_settings_file(path) if path.is_file() else {}
+        return parse_options(raw)
 
     settings_path = DEFAULT_SETTINGS_PATH
     if settings_path.is_file():
-        raw = read_json_safe(settings_path, default={})
-        return parse_options(raw if isinstance(raw, dict) else {})
+        return parse_options(_read_settings_file(settings_path))
 
     if legacy_path is not None and legacy_path.is_file():
         legacy_raw = read_json_safe(legacy_path, default={})

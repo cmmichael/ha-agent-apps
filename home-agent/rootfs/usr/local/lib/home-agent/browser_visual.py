@@ -1,4 +1,4 @@
-"""Visual PNG diffing (S1), deterministic freeze scripts (S2), and layout audits (S3)."""
+"""Visual PNG diffing (S1), deterministic freeze scripts (S2), and Shadow-DOM-aware layout audits (S3)."""
 
 from __future__ import annotations
 
@@ -26,25 +26,28 @@ def parse_freeze_timestamp_ms(raw: str) -> int:
 
 
 def build_freeze_time_script(timestamp_ms: int) -> str:
-    """JS injected before page load to freeze Date.now() and new Date() (S2)."""
+    """JS injected before page load to freeze Date.now(), new Date(), and Date() calls (S2)."""
     return f"""
 (() => {{
   const FIXED_MS = {int(timestamp_ms)};
   const RealDate = Date;
-  class FrozenDate extends RealDate {{
-    constructor(...args) {{
+  const FrozenDate = new Proxy(RealDate, {{
+    apply(_target, _thisArg, _args) {{
+      return new RealDate(FIXED_MS).toString();
+    }},
+    construct(target, args, newTarget) {{
       if (args.length === 0) {{
-        super(FIXED_MS);
-      }} else {{
-        super(...args);
+        return Reflect.construct(target, [FIXED_MS], newTarget);
       }}
-    }}
-    static now() {{
-      return FIXED_MS;
-    }}
-  }}
-  FrozenDate.UTC = RealDate.UTC;
-  FrozenDate.parse = RealDate.parse;
+      return Reflect.construct(target, args, newTarget);
+    }},
+    get(target, prop, receiver) {{
+      if (prop === "now") {{
+        return () => FIXED_MS;
+      }}
+      return Reflect.get(target, prop, receiver);
+    }},
+  }});
   window.Date = FrozenDate;
 }})();
 """
@@ -100,8 +103,28 @@ def build_ha_relay_auth_script(relay_origin: str) -> str:
 """
 
 
+def build_shadow_query_js(selector: str) -> str:
+    """Return JS expression that checks if selector matches in light DOM or any open ShadowRoot."""
+    return f"""
+(() => {{
+  const sel = {json.dumps(selector)};
+  const search = (root) => {{
+    try {{
+      if (root.querySelector && root.querySelector(sel)) return true;
+    }} catch (_e) {{}}
+    const all = root.querySelectorAll ? root.querySelectorAll("*") : [];
+    for (const el of all) {{
+      if (el.shadowRoot && search(el.shadowRoot)) return true;
+    }}
+    return false;
+  }};
+  return search(document);
+}})()
+"""
+
+
 def build_layout_check_js(*, touch: bool = False, panel_selector: str = "") -> str:
-    """Return JS expression performing reusable layout geometry checks (S3)."""
+    """Return JS expression performing Shadow-DOM-aware reusable layout geometry checks (S3)."""
     selector = panel_selector or "[data-panel], .panel, .card, ha-card, main > section, main > article"
     return f"""
 (() => {{
@@ -110,13 +133,68 @@ def build_layout_check_js(*, touch: bool = False, panel_selector: str = "") -> s
   const vw = window.innerWidth;
   const vh = window.innerHeight;
 
+  const walkElements = (root, out) => {{
+    if (!root || !root.querySelectorAll) return;
+    for (const el of root.querySelectorAll("*")) {{
+      out.push(el);
+      if (el.shadowRoot) {{
+        walkElements(el.shadowRoot, out);
+      }}
+    }}
+  }};
+
+  const parentAcrossShadow = (el) => {{
+    if (el.parentElement) return el.parentElement;
+    const root = el.getRootNode && el.getRootNode();
+    return root && root.host ? root.host : null;
+  }};
+
   const isVisible = (el) => {{
-    const style = window.getComputedStyle(el);
-    if (style.display === "none" || style.visibility === "hidden" || parseFloat(style.opacity || "1") === 0) {{
+    const rect = el.getBoundingClientRect();
+    if (rect.width <= 0.5 || rect.height <= 0.5) return false;
+    // Skip visually-hidden screen-reader helpers (1x1 clipped nodes)
+    const ownStyle = window.getComputedStyle(el);
+    if (
+      rect.width <= 1.5 &&
+      rect.height <= 1.5 &&
+      (ownStyle.overflow === "hidden" || ownStyle.overflow === "clip" || ownStyle.clipPath.includes("inset(50%)"))
+    ) {{
       return false;
     }}
-    const rect = el.getBoundingClientRect();
-    return rect.width > 0.5 && rect.height > 0.5;
+    let cur = el;
+    while (cur && cur.nodeType === 1) {{
+      const s = cur === el ? ownStyle : window.getComputedStyle(cur);
+      if (s.display === "none" || s.visibility === "hidden" || parseFloat(s.opacity || "1") === 0) {{
+        return false;
+      }}
+      cur = parentAcrossShadow(cur);
+    }}
+    return true;
+  }};
+
+  const isClippedByAncestor = (el, rect) => {{
+    let cur = parentAcrossShadow(el);
+    while (cur && cur.nodeType === 1 && cur !== document.documentElement && cur !== document.body) {{
+      const s = window.getComputedStyle(cur);
+      if (s.overflowX === "hidden" || s.overflowX === "clip" || s.overflowX === "auto" || s.overflowX === "scroll") {{
+        const ar = cur.getBoundingClientRect();
+        if (ar.left >= -1.5 && ar.right <= vw + 1.5) {{
+          return true;
+        }}
+      }}
+      cur = parentAcrossShadow(cur);
+    }}
+    return false;
+  }};
+
+  const containsAcrossShadow = (outer, inner) => {{
+    if (outer === inner) return true;
+    let cur = parentAcrossShadow(inner);
+    while (cur) {{
+      if (cur === outer) return true;
+      cur = parentAcrossShadow(cur);
+    }}
+    return false;
   }};
 
   const describe = (el) => {{
@@ -128,16 +206,22 @@ def build_layout_check_js(*, touch: bool = False, panel_selector: str = "") -> s
     return tag + id + cls;
   }};
 
+  const allElements = [];
+  if (document.body) {{
+    walkElements(document.body, allElements);
+  }}
+
   const overflowViewport = [];
   const clippedText = [];
   const smallTapTargets = [];
+  const panels = [];
 
-  for (const el of document.querySelectorAll("body *")) {{
+  for (const el of allElements) {{
     if (!isVisible(el)) continue;
     const rect = el.getBoundingClientRect();
     const style = window.getComputedStyle(el);
 
-    if (rect.right > vw + 1.5 || rect.left < -1.5) {{
+    if ((rect.right > vw + 1.5 || rect.left < -1.5) && !isClippedByAncestor(el, rect)) {{
       overflowViewport.push({{
         element: describe(el),
         left: Math.round(rect.left),
@@ -176,15 +260,20 @@ def build_layout_check_js(*, touch: bool = False, panel_selector: str = "") -> s
         }});
       }}
     }}
+
+    try {{
+      if (el.matches(panelSelector)) {{
+        panels.push(el);
+      }}
+    }} catch (_e) {{}}
   }}
 
-  const panels = Array.from(document.querySelectorAll(panelSelector)).filter(isVisible);
   const overlappingPanels = [];
   for (let i = 0; i < panels.length; i++) {{
     for (let j = i + 1; j < panels.length; j++) {{
       const a = panels[i];
       const b = panels[j];
-      if (a.contains(b) || b.contains(a)) continue;
+      if (containsAcrossShadow(a, b) || containsAcrossShadow(b, a)) continue;
       const ra = a.getBoundingClientRect();
       const rb = b.getBoundingClientRect();
       const overlapX = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
@@ -213,17 +302,17 @@ def build_layout_check_js(*, touch: bool = False, panel_selector: str = "") -> s
 """
 
 
-def _import_pil_image() -> Any:
+def _import_pil() -> tuple[Any, Any]:
     try:
-        from PIL import Image  # type: ignore
-        return Image
+        from PIL import Image, ImageChops  # type: ignore
+        return Image, ImageChops
     except ImportError as exc:
         raise RuntimeError("Pillow (python3-pil) is required for PNG comparison and inspection") from exc
 
 
 def inspect_png(path: pathlib.Path) -> dict[str, Any]:
     """Return dimensions, non-blank check, and unique-color count for a PNG image."""
-    Image = _import_pil_image()
+    Image, _ = _import_pil()
     with Image.open(path) as img:
         rgba = img.convert("RGBA")
         width, height = rgba.size
@@ -247,7 +336,7 @@ def compare_pngs(
     pixel_tolerance: int = 4,
     update_baseline: bool = False,
 ) -> dict[str, Any]:
-    """Compare an actual PNG against a baseline PNG and optionally write a diff image (S1)."""
+    """Compare an actual PNG against a baseline PNG using C-backed Pillow ops and optionally write a diff image (S1)."""
     if update_baseline:
         baseline_path.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(actual_path, baseline_path)
@@ -267,7 +356,7 @@ def compare_pngs(
             f"Baseline PNG not found: {baseline_path}. Re-run with --update-baseline to accept the current screenshot."
         )
 
-    Image = _import_pil_image()
+    Image, ImageChops = _import_pil()
     with Image.open(actual_path) as img_a, Image.open(baseline_path) as img_b:
         rgba_a = img_a.convert("RGBA")
         rgba_b = img_b.convert("RGBA")
@@ -296,35 +385,23 @@ def compare_pngs(
 
         width, height = rgba_a.size
         total = width * height
-        raw_a = rgba_a.tobytes()
-        raw_b = rgba_b.tobytes()
-        diff_buf = bytearray(len(raw_a)) if diff_out_path is not None else None
-        diff_pixels = 0
+        tol = max(0, int(pixel_tolerance))
 
-        for idx in range(0, len(raw_a), 4):
-            ra, ga, ba, aa = raw_a[idx], raw_a[idx + 1], raw_a[idx + 2], raw_a[idx + 3]
-            rb, gb, bb, ab = raw_b[idx], raw_b[idx + 1], raw_b[idx + 2], raw_b[idx + 3]
-            if (
-                abs(ra - rb) > pixel_tolerance
-                or abs(ga - gb) > pixel_tolerance
-                or abs(ba - bb) > pixel_tolerance
-                or abs(aa - ab) > pixel_tolerance
-            ):
-                diff_pixels += 1
-                if diff_buf is not None:
-                    diff_buf[idx] = 255
-                    diff_buf[idx + 1] = 0
-                    diff_buf[idx + 2] = 128
-                    diff_buf[idx + 3] = 255
-            elif diff_buf is not None:
-                diff_buf[idx] = ra // 3
-                diff_buf[idx + 1] = ga // 3
-                diff_buf[idx + 2] = ba // 3
-                diff_buf[idx + 3] = 255
+        # C-backed per-channel absolute difference -> binary threshold mask (~100x faster than Python loops)
+        diff_rgba = ImageChops.difference(rgba_a, rgba_b)
+        lut = [0 if v <= tol else 255 for v in range(256)]
+        r_m, g_m, b_m, a_m = (band.point(lut) for band in diff_rgba.split())
+        mask = ImageChops.lighter(ImageChops.lighter(r_m, g_m), ImageChops.lighter(b_m, a_m))
+        diff_pixels = int(mask.histogram()[255])
 
-        if diff_out_path is not None and diff_buf is not None:
+        if diff_out_path is not None:
             diff_out_path.parent.mkdir(parents=True, exist_ok=True)
-            diff_img = Image.frombytes("RGBA", (width, height), bytes(diff_buf))
+            dim_lut = [v // 3 for v in range(256)]
+            dr, dg, db, _da = rgba_a.split()
+            alpha_full = Image.new("L", (width, height), 255)
+            dimmed = Image.merge("RGBA", (dr.point(dim_lut), dg.point(dim_lut), db.point(dim_lut), alpha_full))
+            highlight = Image.new("RGBA", (width, height), (255, 0, 128, 255))
+            diff_img = Image.composite(highlight, dimmed, mask)
             diff_img.save(diff_out_path)
 
         diff_percent = (diff_pixels / total * 100.0) if total else 0.0

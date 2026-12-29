@@ -16,6 +16,7 @@ import base64
 import json
 import os
 import pathlib
+import signal
 import sys
 import time
 import urllib.parse
@@ -52,6 +53,7 @@ from browser_visual import (  # noqa: E402
     build_freeze_time_script,
     build_ha_relay_auth_script,
     build_layout_check_js,
+    build_shadow_query_js,
     compare_pngs,
     parse_freeze_timestamp_ms,
 )
@@ -67,7 +69,8 @@ VIEWPORT_PRESETS: dict[str, dict[str, Any]] = {
 
 def _env_allowed_hosts(opt_hosts: tuple[str, ...], cli_hosts: list[str]) -> list[str]:
     hosts = list(opt_hosts)
-    env_raw = os.environ.get("HA_BROWSER_ALLOWED_HOSTS") or os.environ.get("HOME_AGENT_BROWSER_ALLOWED_HOSTS") or ""
+    # Honor explicit per-invocation HA_BROWSER_ALLOWED_HOSTS (never stale boot-time shell.env exports)
+    env_raw = os.environ.get("HA_BROWSER_ALLOWED_HOSTS") or ""
     for item in env_raw.split(","):
         if item.strip():
             hosts.append(item.strip())
@@ -185,10 +188,7 @@ def cmd_diff(args: argparse.Namespace) -> int:
 
 def cmd_allowed_origins(args: argparse.Namespace) -> int:
     opts = load_options()
-    allow_external = bool(
-        opts.browser_allow_external
-        or os.environ.get("HOME_AGENT_BROWSER_ALLOW_EXTERNAL") == "1"
-    )
+    allow_external = bool(opts.browser_allow_external or os.environ.get("HA_BROWSER_ALLOW_EXTERNAL") == "1")
     if allow_external:
         print("")
         return 0
@@ -201,14 +201,14 @@ def cmd_allowed_origins(args: argparse.Namespace) -> int:
 
 
 def cmd_capture(args: argparse.Namespace) -> int:
-    opts = load_options()
-    deadline = time.monotonic() + max(5.0, float(args.timeout))
+    # Ensure SIGTERM runs the finally block so tabs and relays are always cleaned up
+    signal.signal(signal.SIGTERM, lambda *_a: sys.exit(143))
 
-    def _remaining(minimum: float = 1.0) -> float:
-        rem = deadline - time.monotonic()
-        if rem <= 0:
-            raise TimeoutError(f"ha-browser timed out after {args.timeout}s")
-        return max(minimum, rem)
+    opts = load_options()
+
+    if args.baseline and not args.screenshot:
+        print("Error: --baseline requires -o/--screenshot to capture an image to compare.", file=sys.stderr)
+        return 2
 
     # Resolve viewport from preset + explicit overrides
     preset = VIEWPORT_PRESETS.get(args.preset or "", {})
@@ -238,7 +238,7 @@ def cmd_capture(args: argparse.Namespace) -> int:
             print("Error: specify a URL or use --serve <dir> / --ha-relay", file=sys.stderr)
             return 2
 
-    # 1. Resolve (and optionally start on demand) the external CDP browser (M2, M3)
+    # 1. Resolve (and optionally start on demand) the external CDP browser (M2, M3) BEFORE starting --timeout
     try:
         ep = resolve_browser_endpoint(
             override_host=args.cdp_host or "",
@@ -249,6 +249,14 @@ def cmd_capture(args: argparse.Namespace) -> int:
     except BrowserDiscoveryError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+
+    deadline = time.monotonic() + max(5.0, float(args.timeout))
+
+    def _remaining(minimum: float = 1.0) -> float:
+        rem = deadline - time.monotonic()
+        if rem <= 0:
+            raise TimeoutError(f"ha-browser timed out after {args.timeout}s")
+        return max(minimum, rem)
 
     # 2. Start temporary static server and/or authenticated HA relay if requested (M5, M6)
     relay: BrowserRelayServer | None = None
@@ -265,23 +273,26 @@ def cmd_capture(args: argparse.Namespace) -> int:
             ha_read_only=not bool(args.ha_relay_write),
         )
         relay_port = relay.start()
-        relay_origin = f"http://{callback_host}:{relay_port}"
+        cb_fmt = f"[{callback_host}]" if ":" in callback_host and not callback_host.startswith("[") else callback_host
+        relay_origin = f"http://{cb_fmt}:{relay_port}"
         if "://" not in raw_target:
             path_part = raw_target if raw_target.startswith("/") else f"/{raw_target}"
             target_url = f"{relay_origin}{path_part}"
     else:
         relay_origin = ""
 
-    # 3. Enforce navigation allowlist BEFORE opening a tab (M8)
+    # 3. Enforce navigation allowlist BEFORE opening a tab (M8) and always block CDP endpoints
     allow_external = bool(
         args.allow_external
         or opts.browser_allow_external
-        or os.environ.get("HOME_AGENT_BROWSER_ALLOW_EXTERNAL") == "1"
+        or os.environ.get("HA_BROWSER_ALLOW_EXTERNAL") == "1"
     )
     policy = UrlPolicy.create(
         extra_hosts=_env_allowed_hosts(opts.browser_allowed_hosts, args.allow_host or []),
         relay_host=callback_host,
         allow_external=allow_external,
+        cdp_host=ep.host,
+        cdp_port=ep.port,
     )
 
     try:
@@ -292,9 +303,10 @@ def cmd_capture(args: argparse.Namespace) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 3
 
-    max_tabs = int(args.max_tabs or os.environ.get("HOME_AGENT_BROWSER_MAX_TABS") or opts.browser_max_tabs or 4)
+    max_tabs = int(args.max_tabs or os.environ.get("HA_BROWSER_MAX_TABS") or opts.browser_max_tabs or 4)
     target_id = ""
     cdp: CDPWebSocketClient | None = None
+    closed_via_cdp = False
 
     try:
         target = open_managed_tab(ep.host, ep.port, max_tabs=max_tabs)
@@ -308,10 +320,12 @@ def cmd_capture(args: argparse.Namespace) -> int:
         policy_violations: list[str] = []
         blocked_requests: list[dict[str, str]] = []
         load_fired = False
+        main_frame_id = ""
 
         def _on_event(method: str, params: dict[str, Any]) -> None:
             nonlocal load_fired
-            if method == "Page.loadEventFired":
+            sess_id = params.get("_sessionId")
+            if method == "Page.loadEventFired" and not sess_id:
                 load_fired = True
                 return
             if method == "Runtime.exceptionThrown":
@@ -342,42 +356,76 @@ def cmd_capture(args: argparse.Namespace) -> int:
                         "url": str(entry.get("url", "")),
                     })
                 return
+            if method == "Target.attachedToTarget":
+                child_sid = str(params.get("sessionId") or "")
+                tinfo = params.get("targetInfo", {}) if isinstance(params.get("targetInfo"), dict) else {}
+                ttype = str(tinfo.get("type") or "")
+                if child_sid:
+                    # Enforce Fetch interception on attached workers/iframes too, then resume
+                    cdp.send_async(
+                        "Fetch.enable",
+                        {"patterns": [{"urlPattern": "*", "requestStage": "Request"}]},
+                        session_id=child_sid,
+                    )
+                    if ttype == "page" and str(tinfo.get("targetId") or "") != target_id:
+                        # Close unauthorized popup tabs spawned via window.open / target=_blank
+                        cdp.send_async("Target.closeTarget", {"targetId": str(tinfo.get("targetId"))})
+                    cdp.send_async("Runtime.runIfWaitingForDebugger", {}, session_id=child_sid)
+                return
             if method == "Fetch.requestPaused":
                 req_id = params.get("requestId")
                 req_obj = params.get("request", {})
                 req_url = str(req_obj.get("url", "")) if isinstance(req_obj, dict) else ""
                 res_type = str(params.get("resourceType") or "")
+                frame_id = str(params.get("frameId") or "")
                 ok, reason = policy.check_url(req_url)
                 if not ok:
-                    if res_type == "Document":
+                    is_main_doc = res_type == "Document" and not sess_id and (not main_frame_id or frame_id == main_frame_id)
+                    if is_main_doc:
                         policy_violations.append(reason)
                     else:
                         blocked_requests.append({"url": req_url, "resourceType": res_type, "reason": reason})
-                    cdp.send_async("Fetch.failRequest", {"requestId": req_id, "errorReason": "BlockedByClient"})
+                    cdp.send_async(
+                        "Fetch.failRequest",
+                        {"requestId": req_id, "errorReason": "BlockedByClient"},
+                        session_id=sess_id,
+                    )
                 else:
-                    cdp.send_async("Fetch.continueRequest", {"requestId": req_id})
+                    cdp.send_async("Fetch.continueRequest", {"requestId": req_id}, session_id=sess_id)
 
         cdp.on_event(_on_event)
 
         # Enable core CDP domains and defeat browser cache (M4, M5)
         cdp.send("Page.enable", timeout=_remaining())
+        try:
+            ftree = cdp.send("Page.getFrameTree", timeout=_remaining())
+            main_frame_id = str(ftree.get("frameTree", {}).get("frame", {}).get("id") or "")
+        except Exception:
+            main_frame_id = ""
         cdp.send("Runtime.enable", timeout=_remaining())
         cdp.send("Network.enable", timeout=_remaining())
         cdp.send("Log.enable", timeout=_remaining())
         cdp.send("Network.setCacheDisabled", {"cacheDisabled": True}, timeout=_remaining())
 
-        # Enforce allowlist on ALL request types (Document, Script, Fetch, XHR, Image, etc.) + WebSocket/EventSource (M8)
-        if not policy.allow_external:
+        # Always enable Fetch + WS guard (blocks CDP ports even when allow_external=True; blocks non-allowlisted hosts by default)
+        cdp.send(
+            "Fetch.enable",
+            {"patterns": [{"urlPattern": "*", "requestStage": "Request"}]},
+            timeout=_remaining(),
+        )
+        cdp.send(
+            "Page.addScriptToEvaluateOnNewDocument",
+            {"source": policy.build_ws_guard_script()},
+            timeout=_remaining(),
+        )
+        try:
             cdp.send(
-                "Fetch.enable",
-                {"patterns": [{"urlPattern": "*", "requestStage": "Request"}]},
+                "Target.setAutoAttach",
+                {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True},
                 timeout=_remaining(),
             )
-            cdp.send(
-                "Page.addScriptToEvaluateOnNewDocument",
-                {"source": policy.build_ws_guard_script()},
-                timeout=_remaining(),
-            )
+        except Exception:
+            pass
 
         # Configure viewport & emulation (M4)
         cdp.send(
@@ -409,6 +457,11 @@ def cmd_capture(args: argparse.Namespace) -> int:
             cdp.send("Page.addScriptToEvaluateOnNewDocument", {"source": build_freeze_time_script(ts_ms)}, timeout=_remaining())
         if args.freeze_animations:
             cdp.send("Page.addScriptToEvaluateOnNewDocument", {"source": FREEZE_ANIMATIONS_SCRIPT}, timeout=_remaining())
+            try:
+                cdp.send("Animation.enable", timeout=_remaining())
+                cdp.send("Animation.setPlaybackRate", {"playbackRate": 0}, timeout=_remaining())
+            except Exception:
+                pass
         if ha_auth_session and relay_origin:
             cdp.send(
                 "Page.addScriptToEvaluateOnNewDocument",
@@ -418,21 +471,22 @@ def cmd_capture(args: argparse.Namespace) -> int:
 
         # Navigate
         nav_res = cdp.send("Page.navigate", {"url": target_url}, timeout=_remaining())
+        if nav_res.get("frameId") and not main_frame_id:
+            main_frame_id = str(nav_res["frameId"])
         if nav_res.get("errorText"):
             if policy_violations:
                 raise NavigationBlockedError(policy_violations[0])
             raise CDPError(f"Navigation failed: {nav_res['errorText']}")
 
-        # Wait for load event
-        load_wait_deadline = min(deadline, time.monotonic() + 20.0)
-        while not load_fired and time.monotonic() < load_wait_deadline:
+        # Wait for load event (bounded by user --timeout)
+        while not load_fired and time.monotonic() < deadline:
             cdp.pump_events(0.15)
             if policy_violations:
                 raise NavigationBlockedError(policy_violations[0])
 
-        # Wait for optional selector / JS condition / fixed delay (M4)
+        # Wait for optional selector (Shadow-DOM-aware) / JS condition (Promise-aware) / fixed delay (M4)
         if args.wait_selector:
-            sel_expr = f"Boolean(document.querySelector({json.dumps(args.wait_selector)}))"
+            sel_expr = build_shadow_query_js(args.wait_selector)
             while True:
                 if _eval_js(cdp, sel_expr, timeout=_remaining()):
                     break
@@ -440,14 +494,16 @@ def cmd_capture(args: argparse.Namespace) -> int:
                 _remaining()
 
         if args.wait_js:
+            wait_expr = f"Promise.resolve({args.wait_js}).then(Boolean)"
             while True:
-                if _eval_js(cdp, f"Boolean({args.wait_js})", timeout=_remaining()):
+                if _eval_js(cdp, wait_expr, timeout=_remaining()):
                     break
                 cdp.pump_events(0.15)
                 _remaining()
 
         if args.wait_ms and args.wait_ms > 0:
-            cdp.pump_events(args.wait_ms / 1000.0)
+            rem_wait = max(0.0, deadline - time.monotonic())
+            cdp.pump_events(min(args.wait_ms / 1000.0, rem_wait))
         else:
             cdp.pump_events(0.15)
 
@@ -473,9 +529,29 @@ def cmd_capture(args: argparse.Namespace) -> int:
             )
 
         if args.screenshot:
+            # Settle web fonts and 2 compositor frames so SwiftShader WebGL canvases are flushed
+            try:
+                _eval_js(
+                    cdp,
+                    "(async () => { if (document.fonts && document.fonts.ready) { await document.fonts.ready; } "
+                    "await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))); return true; })()",
+                    timeout=min(5.0, _remaining()),
+                )
+            except Exception:
+                pass
+
             shot_params: dict[str, Any] = {"format": "png", "fromSurface": True}
             if args.full_page:
                 shot_params["captureBeyondViewport"] = True
+                try:
+                    metrics = cdp.send("Page.getLayoutMetrics", timeout=_remaining())
+                    cs = metrics.get("cssContentSize") or metrics.get("contentSize") or {}
+                    cw = float(cs.get("width") or width)
+                    ch = float(cs.get("height") or height)
+                    if cw > 0 and ch > 0:
+                        shot_params["clip"] = {"x": 0, "y": 0, "width": cw, "height": ch, "scale": 1}
+                except Exception:
+                    pass
             shot_res = cdp.send("Page.captureScreenshot", shot_params, timeout=_remaining())
             png_bytes = base64.b64decode(shot_res["data"])
             shot_path = pathlib.Path(args.screenshot)
@@ -534,11 +610,13 @@ def cmd_capture(args: argparse.Namespace) -> int:
             if target_id:
                 try:
                     cdp.send("Target.closeTarget", {"targetId": target_id}, timeout=3.0)
+                    closed_via_cdp = True
                 except Exception:
                     pass
             cdp.close()
         if target_id:
-            close_target_http(ep.host, ep.port, target_id)
+            if not closed_via_cdp:
+                close_target_http(ep.host, ep.port, target_id)
             unregister_tab(target_id)
         if relay is not None:
             relay.close()

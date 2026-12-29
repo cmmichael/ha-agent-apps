@@ -187,6 +187,9 @@ class TestProvision(unittest.TestCase):
             self.assertIn("deny all;", text)
             self.assertIn("proxy_pass http://127.0.0.1:8098/healthz;", text)
             self.assertIn("location ^~ /api/agy/", text)
+            self.assertIn("location = /api/logs", text)
+            self.assertIn("location ^~ /api/services/", text)
+            self.assertIn("location ^~ /api/browser/", text)
             self.assertIn("location = /api/reset", text)
             self.assertIn("location ^~ /assets/", text)
             self.assertIn("location = /agy-hub-launch", text)
@@ -195,6 +198,11 @@ class TestProvision(unittest.TestCase):
             self.assertIn("proxy_set_header Origin $http_origin;", text)
             self.assertIn("location ^~ /terminal/", text)
             self.assertIn("location ^~ /agy-hub/", text)
+
+            # Even when default_ui is pi_web, root serves switcher shell (never 302 trap)
+            pi_conf = render_nginx_config(AppOptions(default_ui="pi_web", enable_pi_web=True), paths).read_text(encoding="utf-8")
+            self.assertNotIn("return 302 pi/", pi_conf)
+            self.assertIn("try_files /index.html =404;", pi_conf)
 
 
 if __name__ == "__main__":

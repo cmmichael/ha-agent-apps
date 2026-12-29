@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import collections
 import datetime
 import http.server
 import json
@@ -15,18 +16,21 @@ import socket
 import subprocess
 import threading
 import time
+import urllib.parse
 import urllib.request
 from typing import Any, Callable
 
-from browser_discovery import probe_browser_status
+from browser_discovery import probe_browser_status, resolve_browser_endpoint
 from config import (
     DEFAULT_AGY_PERMISSION_PRESET,
     VALID_AGY_PERMISSION_PRESETS,
     AppOptions,
+    _as_bool,
     options_to_dict,
     parse_options,
     read_json_safe,
     save_options,
+    validate_working_directory,
     write_json_atomic,
 )
 from provision import (
@@ -47,6 +51,7 @@ from provision import (
 LOG = logging.getLogger("home-agent.supervisor")
 HUB_TOKEN_RE = re.compile(r"http://(?:localhost|127\.0\.0\.1):(\d+)/#t=([A-Za-z0-9_-]+)")
 MAX_WELCOME_SEED_ATTEMPTS = 2
+MAX_POST_BODY_BYTES = 65536
 
 
 ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
@@ -59,6 +64,48 @@ SIGNED_IN_AS_RE = re.compile(r"(?i)(?:signed in as|authenticated as)[:\s]+([^\s(
 SIGNED_IN_METHOD_RE = re.compile(r"(?i)signed in\s*\(([^()]+)\)\s*\.?$")
 ACTIVE_TURNS_RE = re.compile(r"(?i)^\s*active turns:\s*(\d+)\b")
 SERVER_STATUS_RE = re.compile(r"(?i)^\s*status:\s*([a-z0-9_-]+)")
+LOG_REDACT_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"#t=[A-Za-z0-9_-]+"), "#t=[REDACTED]"),
+    (re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b"), "[REDACTED_API_KEY]"),
+    (re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{30,}\b"), "[REDACTED_GH_TOKEN]"),
+    (re.compile(r"\bgithub_pat_[A-Za-z0-9_]{30,}\b"), "[REDACTED_GH_TOKEN]"),
+    (re.compile(r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}\b"), "[REDACTED_API_KEY]"),
+    (re.compile(r"\beyJ(?:hbGciOi|0eXAiOi)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b"), "[REDACTED_JWT]"),
+)
+
+
+def _strip_ansi(text: str) -> str:
+    return ANSI_RE.sub("", text)
+
+
+def _redact_log_line(line: str) -> str:
+    cleaned = _strip_ansi(line)
+    for pat, repl in LOG_REDACT_PATTERNS:
+        cleaned = pat.sub(repl, cleaned)
+    return cleaned
+
+
+class _MemoryLogHandler(logging.Handler):
+    """Captures redacted home-agent supervisor log lines into a bounded ring buffer."""
+
+    def __init__(self, maxlen: int = 250) -> None:
+        super().__init__()
+        self._lock = threading.Lock()
+        self._buf: collections.deque[str] = collections.deque(maxlen=maxlen)
+
+    def emit(self, record: logging.LogRecord) -> None:
+        try:
+            msg = self.format(record)
+            redacted = _redact_log_line(msg)
+            with self._lock:
+                self._buf.append(redacted)
+        except Exception:
+            pass
+
+    def recent(self, limit: int = 120) -> list[str]:
+        with self._lock:
+            items = list(self._buf)
+        return items[-max(1, limit) :]
 
 
 def _terminate_process_group(proc: subprocess.Popen[Any], *, grace_s: float = 3.0) -> None:
@@ -88,10 +135,6 @@ def _terminate_process_group(proc: subprocess.Popen[Any], *, grace_s: float = 3.
         proc.wait(timeout=2.0)
     except subprocess.TimeoutExpired:
         pass
-
-
-def _strip_ansi(text: str) -> str:
-    return ANSI_RE.sub("", text)
 
 
 def parse_agy_login_status(text: str) -> tuple[str, str]:
@@ -193,12 +236,10 @@ def parse_agy_conversations(text: str) -> dict[str, int] | None:
         lower = stripped.lower()
         if lower.startswith(("total", "showing ", "run ")):
             continue
-        # Data rows start with a conversation ID token
         first_token = stripped.split(None, 1)[0]
         if len(first_token) < 4:
             continue
         total += 1
-        status_cell = ""
         if status_start >= 0 and len(raw_line) > status_start:
             end = title_start if title_start > status_start else len(raw_line)
             status_cell = raw_line[status_start:end].strip().lower()
@@ -400,10 +441,15 @@ def stop_tmux_sessions(grace_s: float = 4.0) -> None:
         return
 
     pane_pids = [int(p) for p in res.stdout.split() if p.isdigit()]
+    my_pgid = os.getpgrp()
     for pid in pane_pids:
         try:
             subprocess.run(["pkill", "-TERM", "-P", str(pid)], capture_output=True, timeout=3.0, check=False)
-            os.kill(pid, signal.SIGTERM)
+            pgid = os.getpgid(pid)
+            if pgid != my_pgid:
+                os.killpg(pgid, signal.SIGTERM)
+            else:
+                os.kill(pid, signal.SIGTERM)
         except OSError:
             pass
 
@@ -428,7 +474,7 @@ def stop_tmux_sessions(grace_s: float = 4.0) -> None:
 
 
 class ManagedProcess:
-    """Supervise a child process with exponential backoff and optional circuit breaker."""
+    """Thread-safe child process supervisor with backoff, cooldown retry, and redacted log capture."""
 
     def __init__(
         self,
@@ -439,7 +485,9 @@ class ManagedProcess:
         env: dict[str, str] | None = None,
         max_fast_fails: int | None = 5,
         fast_fail_window_s: float = 5.0,
+        cooldown_s: float = 120.0,
         on_line: Callable[[str], None] | None = None,
+        capture_logs: bool = True,
     ) -> None:
         self.name = name
         self.cmd = cmd
@@ -447,124 +495,195 @@ class ManagedProcess:
         self.env = env
         self.max_fast_fails = max_fast_fails
         self.fast_fail_window_s = fast_fail_window_s
+        self.cooldown_s = cooldown_s
         self.on_line = on_line
+        self.capture_logs = capture_logs
 
+        self._lock = threading.RLock()
+        self._logs: collections.deque[str] = collections.deque(maxlen=200)
         self.proc: subprocess.Popen[str] | None = None
         self.started_at: float = 0.0
         self.next_start_at: float = 0.0
         self.backoff_s: float = 2.0
         self.fast_fails: int = 0
         self.tripped: bool = False
+        self.tripped_at: float = 0.0
         self.last_exit_code: int | None = None
         self._reader: threading.Thread | None = None
 
     @property
     def running(self) -> bool:
-        return self.proc is not None and self.proc.poll() is None
+        with self._lock:
+            return self.proc is not None and self.proc.poll() is None
 
     def state(self) -> str:
-        if self.running:
-            return "running"
-        if self.tripped:
-            return "failed"
-        if self.next_start_at > time.monotonic():
-            return "restarting"
-        return "stopped"
+        with self._lock:
+            if self.proc is not None and self.proc.poll() is None:
+                return "running"
+            if self.tripped:
+                return "failed"
+            if self.next_start_at > time.monotonic():
+                return "restarting"
+            return "stopped"
+
+    def recent_logs(self, limit: int = 100) -> list[str]:
+        with self._lock:
+            items = list(self._logs)
+        return items[-max(1, limit) :]
+
+    def _effective_cwd(self) -> str | None:
+        if not self.cwd:
+            return None
+        if os.path.isdir(self.cwd):
+            return self.cwd
+        for fallback in ("/homeassistant", "/"):
+            if os.path.isdir(fallback):
+                LOG.warning("[%s] Working directory %s missing; falling back to %s", self.name, self.cwd, fallback)
+                return fallback
+        return None
 
     def start(self) -> None:
-        if self.running or self.tripped:
-            return
-        LOG.info("[%s] Starting: %s", self.name, " ".join(self.cmd))
-        self.started_at = time.monotonic()
-        stdout_target = subprocess.PIPE if self.on_line else None
-        stderr_target = subprocess.STDOUT if self.on_line else None
-        self.proc = subprocess.Popen(
-            self.cmd,
-            cwd=self.cwd,
-            env=self.env,
-            stdout=stdout_target,
-            stderr=stderr_target,
-            text=True,
-            start_new_session=True,
-        )
-        if self.on_line and self.proc.stdout is not None:
-            self._reader = threading.Thread(
-                target=self._pump_output,
-                args=(self.proc.stdout,),
-                name=f"log-{self.name}",
-                daemon=True,
-            )
-            self._reader.start()
+        with self._lock:
+            if (self.proc is not None and self.proc.poll() is None) or self.tripped:
+                return
+            LOG.info("[%s] Starting: %s", self.name, " ".join(self.cmd))
+            now = time.monotonic()
+            self.started_at = now
+            use_pipe = bool(self.on_line or self.capture_logs)
+            stdout_target = subprocess.PIPE if use_pipe else None
+            stderr_target = subprocess.STDOUT if use_pipe else None
+            try:
+                proc = subprocess.Popen(
+                    self.cmd,
+                    cwd=self._effective_cwd(),
+                    env=self.env,
+                    stdout=stdout_target,
+                    stderr=stderr_target,
+                    text=True,
+                    start_new_session=True,
+                )
+            except OSError as exc:
+                self.proc = None
+                self.last_exit_code = -1
+                self.fast_fails += 1
+                self._logs.append(f"[{self.name}] failed to start: {exc}")
+                LOG.error("[%s] Failed to start: %s", self.name, exc)
+                if self.max_fast_fails is not None and self.fast_fails >= self.max_fast_fails:
+                    self.tripped = True
+                    self.tripped_at = now
+                else:
+                    self.next_start_at = now + self.backoff_s
+                    self.backoff_s = min(60.0, self.backoff_s * 2.0)
+                return
+
+            self.proc = proc
+            if use_pipe and proc.stdout is not None:
+                self._reader = threading.Thread(
+                    target=self._pump_output,
+                    args=(proc.stdout,),
+                    name=f"log-{self.name}",
+                    daemon=True,
+                )
+                self._reader.start()
 
     def _pump_output(self, stream: Any) -> None:
         try:
             for raw in stream:
                 line = raw.rstrip("\r\n")
+                if line:
+                    redacted = _redact_log_line(line)
+                    ts = time.strftime("%H:%M:%S")
+                    with self._lock:
+                        self._logs.append(f"[{ts}] {redacted}")
                 if self.on_line:
                     self.on_line(line)
         except Exception:
             pass
+        finally:
+            try:
+                stream.close()
+            except Exception:
+                pass
+
+    def reset_and_start(self) -> None:
+        with self._lock:
+            self.tripped = False
+            self.tripped_at = 0.0
+            self.fast_fails = 0
+            self.backoff_s = 2.0
+            self.next_start_at = 0.0
+        self.start()
 
     def tick(self, now: float | None = None) -> None:
         now = time.monotonic() if now is None else now
-        if self.proc is not None:
-            rc = self.proc.poll()
-            if rc is None:
-                if now - self.started_at >= 60.0:
-                    self.backoff_s = 2.0
+        with self._lock:
+            if self.proc is not None:
+                rc = self.proc.poll()
+                if rc is None:
+                    if now - self.started_at >= 60.0:
+                        self.backoff_s = 2.0
+                        self.fast_fails = 0
+                    return
+                self.last_exit_code = rc
+                uptime = now - self.started_at
+                self.proc = None
+                if uptime < self.fast_fail_window_s:
+                    self.fast_fails += 1
+                else:
                     self.fast_fails = 0
-                return
-            self.last_exit_code = rc
-            uptime = now - self.started_at
-            self.proc = None
-            if uptime < self.fast_fail_window_s:
-                self.fast_fails += 1
-            else:
+                    self.backoff_s = 2.0
+
+                if self.max_fast_fails is not None and self.fast_fails >= self.max_fast_fails:
+                    self.tripped = True
+                    self.tripped_at = now
+                    LOG.error(
+                        "[%s] Exited %d times in <%.0fs (last rc=%s); pausing for %.0fs cooldown before auto-retry",
+                        self.name,
+                        self.fast_fails,
+                        self.fast_fail_window_s,
+                        rc,
+                        self.cooldown_s,
+                    )
+                    return
+
+                LOG.warning(
+                    "[%s] Exited with code %s after %.1fs; restarting in %.0fs",
+                    self.name,
+                    rc,
+                    uptime,
+                    self.backoff_s,
+                )
+                self.next_start_at = now + self.backoff_s
+                self.backoff_s = min(60.0, self.backoff_s * 2.0)
+
+            if self.tripped and self.cooldown_s > 0 and self.tripped_at > 0 and (now - self.tripped_at) >= self.cooldown_s:
+                LOG.info("[%s] Cooldown elapsed (%.0fs); retrying start", self.name, self.cooldown_s)
+                self.tripped = False
+                self.tripped_at = 0.0
                 self.fast_fails = 0
                 self.backoff_s = 2.0
+                self.next_start_at = 0.0
 
-            if self.max_fast_fails is not None and self.fast_fails >= self.max_fast_fails:
-                self.tripped = True
-                LOG.error(
-                    "[%s] Exited %d times in <%.0fs (last rc=%s); halting restarts to avoid thrashing",
-                    self.name,
-                    self.fast_fails,
-                    self.fast_fail_window_s,
-                    rc,
-                )
-                return
+            should_start = not self.tripped and now >= self.next_start_at
 
-            LOG.warning("[%s] Exited with code %s after %.1fs; restarting in %.0fs", self.name, rc, uptime, self.backoff_s)
-            self.next_start_at = now + self.backoff_s
-            self.backoff_s = min(60.0, self.backoff_s * 2.0)
-
-        if not self.tripped and now >= self.next_start_at:
+        if should_start:
             self.start()
 
     def stop(self, grace_s: float = 5.0) -> None:
-        if not self.proc:
-            return
-        if self.proc.poll() is not None:
+        with self._lock:
+            proc = self.proc
             self.proc = None
+        if proc is None:
             return
-        LOG.info("[%s] Stopping (pid=%d)", self.name, self.proc.pid)
-        try:
-            os.killpg(self.proc.pid, signal.SIGTERM)
-        except ProcessLookupError:
-            self.proc = None
+        if proc.poll() is not None:
             return
-        deadline = time.monotonic() + grace_s
-        while time.monotonic() < deadline:
-            if self.proc.poll() is not None:
-                self.proc = None
-                return
-            time.sleep(0.1)
-        LOG.warning("[%s] Force-killing after %.1fs grace period", self.name, grace_s)
-        try:
-            os.killpg(self.proc.pid, signal.SIGKILL)
-        except ProcessLookupError:
-            pass
-        self.proc = None
+        LOG.info("[%s] Stopping (pid=%d)", self.name, proc.pid)
+        _terminate_process_group(proc, grace_s=grace_s)
+
+
+class _StatusHTTPServer(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
 
 
 class HomeAgentSupervisor:
@@ -578,8 +697,16 @@ class HomeAgentSupervisor:
         self.lock = threading.Lock()
         self._reset_lock = threading.Lock()
         self._settings_lock = threading.Lock()
+        self._npm_lock = threading.Lock()
         self._resetting = False
         self._settings_file = paths.state_dir / "settings.json"
+        self._sessiond_ready_timeout_s = 6.0
+
+        self._mem_log_handler = _MemoryLogHandler(maxlen=250)
+        self._mem_log_handler.setFormatter(
+            logging.Formatter("[%(asctime)s] [%(levelname)s] %(name)s: %(message)s", datefmt="%H:%M:%S")
+        )
+        logging.getLogger("home-agent").addHandler(self._mem_log_handler)
 
         self.hostname = options.agy_remote_name or socket.gethostname()
         self.app_version = self._read_app_version()
@@ -592,6 +719,7 @@ class HomeAgentSupervisor:
         self.agy_stats: dict[str, Any] = self._empty_agy_stats()
         self.agy_last_auth_check = 0.0
         self.agy_last_stats_check = 0.0
+        self._agy_auth_probing = False
         self._agy_stats_probing = False
         self._agy_fast_poll_until = 0.0
         self.pi_web_stats: dict[str, Any] = self._empty_pi_web_stats()
@@ -620,13 +748,63 @@ class HomeAgentSupervisor:
             "playwright_mcp_enabled": options.enable_playwright_mcp,
         }
         self.browser_last_check = 0.0
+        self._browser_probing = False
+        self._user_md_sig: tuple[int, int] | None = self._read_user_md_sig(options.working_directory)
+        self._user_md_last_check = 0.0
 
         self.base_env = self._build_env()
         self.services: list[ManagedProcess] = []
         self.ttyd_proc: ManagedProcess | None = None
         self.agy_rc_proc: ManagedProcess | None = None
         self.agy_hub_proc: ManagedProcess | None = None
-        self._http_server: http.server.ThreadingHTTPServer | None = None
+        self._http_server: _StatusHTTPServer | None = None
+
+    def _read_user_md_sig(self, workdir: str) -> tuple[int, int] | None:
+        user_file = pathlib.Path(workdir) / ".home-agent" / "AGENTS.user.md"
+        try:
+            st = user_file.stat()
+            return (st.st_mtime_ns, st.st_size)
+        except OSError:
+            return None
+
+    def _maybe_sync_user_instructions(self, now: float) -> None:
+        if now - self._user_md_last_check < 10.0:
+            return
+        self._user_md_last_check = now
+        with self.lock:
+            opts = self.options
+            prev_sig = self._user_md_sig
+        cur_sig = self._read_user_md_sig(opts.working_directory)
+        if cur_sig is not None and cur_sig != prev_sig:
+            try:
+                sync_agent_instructions(opts, self.paths)
+                with self.lock:
+                    self._user_md_sig = cur_sig
+                LOG.info("Detected AGENTS.user.md change; re-synced GEMINI.md and AGENTS.md")
+            except Exception as exc:
+                LOG.warning("Could not auto-sync AGENTS.user.md: %s", exc)
+
+    def _pi_auth_ready(self) -> bool:
+        if self.options.gemini_api_key:
+            return True
+        auth_file = self.paths.pi_state / "agent" / "auth.json"
+        if not auth_file.is_file():
+            return False
+        parsed = read_json_safe(auth_file, default=None)
+        return isinstance(parsed, dict) and bool(parsed)
+
+    def _wait_for_sessiond_ready(self, sessiond_proc: ManagedProcess | None) -> None:
+        """Poll for PI WEB sessiond socket readiness before launching pi-web-server."""
+        if sessiond_proc is None or not sessiond_proc.running:
+            return
+        if not sessiond_proc.cmd or os.path.basename(sessiond_proc.cmd[0]) != "pi-web-sessiond":
+            return
+        sock_path = self.paths.pi_web_data / "sessiond.sock"
+        deadline = time.monotonic() + self._sessiond_ready_timeout_s
+        while time.monotonic() < deadline and sessiond_proc.running and not self.stop_event.is_set():
+            if sock_path.exists():
+                return
+            time.sleep(0.15)
 
     def _load_agy_remote_enabled(self) -> bool:
         saved = read_json_safe(self._agy_rc_state_file, default={})
@@ -687,13 +865,16 @@ class HomeAgentSupervisor:
 
         if restart_needed:
             now = time.monotonic()
+            proc_to_tick: ManagedProcess | None = None
             with self.lock:
                 if not self._resetting and not self._agy_welcome_seeding:
-                    proc = self._ensure_agy_rc_proc()
-                    proc.tripped = False
-                    proc.fast_fails = 0
-                    proc.next_start_at = 0.0
-                    proc.tick(now)
+                    proc_to_tick = self._ensure_agy_rc_proc()
+                    proc_to_tick.tripped = False
+                    proc_to_tick.tripped_at = 0.0
+                    proc_to_tick.fast_fails = 0
+                    proc_to_tick.next_start_at = 0.0
+            if proc_to_tick is not None:
+                proc_to_tick.tick(now)
 
         return {
             "ok": True,
@@ -808,7 +989,8 @@ class HomeAgentSupervisor:
                 _terminate_process_group(proc)
                 return
 
-            stdout_text, stderr_text = proc.communicate(timeout=115.0)
+            # Allow outer timeout (150s) to exceed ha-first-run's inner 90s+20s grace window
+            stdout_text, stderr_text = proc.communicate(timeout=150.0)
             if proc.returncode == 0:
                 LOG.info("Antigravity welcome seed step completed: %s", (stdout_text or "").strip()[:240])
             else:
@@ -820,8 +1002,8 @@ class HomeAgentSupervisor:
         except subprocess.TimeoutExpired:
             if proc is not None:
                 _terminate_process_group(proc)
-            LOG.warning("Antigravity welcome seed timed out after 115s; terminated process group")
-            self._record_welcome_seed_failure_if_current(generation, "welcome seed command timed out after 115s")
+            LOG.warning("Antigravity welcome seed timed out after 150s; terminated process group")
+            self._record_welcome_seed_failure_if_current(generation, "welcome seed command timed out after 150s")
         except Exception as exc:
             if proc is not None:
                 _terminate_process_group(proc)
@@ -851,6 +1033,38 @@ class HomeAgentSupervisor:
             if self._agy_welcome_thread is thread:
                 self._agy_welcome_thread = None
 
+    def skip_welcome_seed(self) -> dict[str, Any]:
+        """Cancel an in-flight welcome audit and immediately connect Antigravity Remote Control."""
+        self._cancel_welcome_seed()
+        try:
+            write_json_atomic(
+                self._agy_welcome_marker,
+                {
+                    "status": "skipped",
+                    "reason": "user_skipped",
+                    "skipped_at": datetime.datetime.now(datetime.timezone.utc).isoformat(),
+                    "app_version": self.app_version,
+                },
+                mode=0o644,
+            )
+        except OSError as exc:
+            LOG.warning("Could not write skip welcome marker: %s", exc)
+
+        now = time.monotonic()
+        proc_to_tick: ManagedProcess | None = None
+        with self.lock:
+            self._agy_welcome_attempted = True
+            if self.agy_remote_enabled and self.agy_signed_in and not self._resetting:
+                proc_to_tick = self._ensure_agy_rc_proc()
+                proc_to_tick.tripped = False
+                proc_to_tick.tripped_at = 0.0
+                proc_to_tick.fast_fails = 0
+                proc_to_tick.next_start_at = 0.0
+        if proc_to_tick is not None:
+            proc_to_tick.tick(now)
+
+        return {"ok": True, "skipped": True, "status": self.status_snapshot()}
+
     def _maybe_start_welcome_seed(self) -> bool:
         """Start sequential welcome seeding in a background thread if eligible. Returns True if seeding is active."""
         with self.lock:
@@ -869,19 +1083,21 @@ class HomeAgentSupervisor:
                 self._run_welcome_seed_command(generation)
             finally:
                 now = time.monotonic()
+                proc_to_tick: ManagedProcess | None = None
                 with self.lock:
                     if generation != self._agy_welcome_generation or self._resetting:
                         return
                     self._agy_welcome_seeding = False
                     self._agy_welcome_thread = None
                     self.agy_last_stats_check = 0.0
-                    should_start_rc = self.agy_remote_enabled and self.agy_signed_in
-                    if should_start_rc:
-                        proc = self._ensure_agy_rc_proc()
-                        proc.tripped = False
-                        proc.fast_fails = 0
-                        proc.next_start_at = 0.0
-                        proc.tick(now)
+                    if self.agy_remote_enabled and self.agy_signed_in:
+                        proc_to_tick = self._ensure_agy_rc_proc()
+                        proc_to_tick.tripped = False
+                        proc_to_tick.tripped_at = 0.0
+                        proc_to_tick.fast_fails = 0
+                        proc_to_tick.next_start_at = 0.0
+                if proc_to_tick is not None:
+                    proc_to_tick.tick(now)
 
         thread = threading.Thread(target=_worker, name="agy-welcome-seed", daemon=True)
         with self.lock:
@@ -894,6 +1110,8 @@ class HomeAgentSupervisor:
 
     def set_agy_remote_enabled(self, enabled: bool) -> dict[str, Any]:
         """Enable or disable Antigravity Remote Control at runtime and persist across restarts."""
+        if not enabled:
+            self._cancel_welcome_seed()
         try:
             write_json_atomic(self._agy_rc_state_file, {"enabled": bool(enabled)}, mode=0o600)
         except OSError as exc:
@@ -902,23 +1120,30 @@ class HomeAgentSupervisor:
         auth = probe_agy_auth(self.base_env)
         now = time.monotonic()
         start_rc = False
+        rc_to_stop: ManagedProcess | None = None
         with self.lock:
             self.agy_remote_enabled = bool(enabled)
             _, signed_in = self._apply_agy_auth_locked(auth, now)
             if enabled:
                 self._agy_fast_poll_until = max(self._agy_fast_poll_until, now + 300.0)
                 start_rc = signed_in and not self._resetting
-            elif self.agy_rc_proc is not None:
-                self.agy_rc_proc.stop()
+            else:
+                rc_to_stop = self.agy_rc_proc
+
+        if rc_to_stop is not None:
+            rc_to_stop.stop(grace_s=4.0)
 
         if start_rc and not self._maybe_start_welcome_seed():
+            proc_to_tick: ManagedProcess | None = None
             with self.lock:
                 if not self._resetting:
-                    proc = self._ensure_agy_rc_proc()
-                    proc.tripped = False
-                    proc.fast_fails = 0
-                    proc.next_start_at = 0.0
-                    proc.tick(now)
+                    proc_to_tick = self._ensure_agy_rc_proc()
+                    proc_to_tick.tripped = False
+                    proc_to_tick.tripped_at = 0.0
+                    proc_to_tick.fast_fails = 0
+                    proc_to_tick.next_start_at = 0.0
+            if proc_to_tick is not None:
+                proc_to_tick.tick(now)
         return self.status_snapshot()
 
     def sign_out_agy(self) -> dict[str, Any]:
@@ -932,6 +1157,7 @@ class HomeAgentSupervisor:
         with self.lock:
             self.agy_remote_enabled = False
             self._agy_fast_poll_until = 0.0
+            self._agy_welcome_attempted = False
             rc_proc = self.agy_rc_proc
 
         if rc_proc is not None:
@@ -1006,13 +1232,16 @@ class HomeAgentSupervisor:
 
         if signed_in and not force_login:
             if not self._maybe_start_welcome_seed():
+                proc_to_tick: ManagedProcess | None = None
                 with self.lock:
                     if not self._resetting:
-                        proc = self._ensure_agy_rc_proc()
-                        proc.tripped = False
-                        proc.fast_fails = 0
-                        proc.next_start_at = 0.0
-                        proc.tick(now)
+                        proc_to_tick = self._ensure_agy_rc_proc()
+                        proc_to_tick.tripped = False
+                        proc_to_tick.tripped_at = 0.0
+                        proc_to_tick.fast_fails = 0
+                        proc_to_tick.next_start_at = 0.0
+                if proc_to_tick is not None:
+                    proc_to_tick.tick(now)
             return {
                 "ok": True,
                 "already_signed_in": True,
@@ -1020,7 +1249,7 @@ class HomeAgentSupervisor:
                 "status": self.status_snapshot(),
             }
 
-        terminal_started = self._launch_sticky_agy_setup_tmux()
+        terminal_started = self._launch_sticky_agy_setup_tmux(force_login=force_login)
         return {
             "ok": True,
             "already_signed_in": signed_in,
@@ -1028,9 +1257,9 @@ class HomeAgentSupervisor:
             "status": self.status_snapshot(),
         }
 
-    def _launch_sticky_agy_setup_tmux(self) -> bool:
+    def _launch_sticky_agy_setup_tmux(self, *, force_login: bool = False) -> bool:
         """Start or focus a sticky tmux window running /usr/local/bin/ha-agy-setup."""
-        setup_cmd = "/usr/local/bin/ha-agy-setup"
+        setup_cmd = "/usr/local/bin/ha-agy-setup --force" if force_login else "/usr/local/bin/ha-agy-setup"
         workdir = self.options.working_directory
         try:
             has = subprocess.run(
@@ -1089,7 +1318,10 @@ class HomeAgentSupervisor:
     def _build_env(self) -> dict[str, str]:
         env = os.environ.copy()
         env["HOME"] = str(self.paths.home_dir)
+        env["HOME_AGENT_WORKDIR"] = self.options.working_directory
         env["GIT_CONFIG_GLOBAL"] = str(self.paths.git_state / "config")
+        env["npm_config_prefix"] = str(self.paths.npm_global_dir)
+        env["AGY_CLI_DISABLE_AUTO_UPDATE"] = "1"
         env["PI_WEB_DATA_DIR"] = str(self.paths.pi_web_data)
         env["PI_WEB_CONFIG"] = str(self.paths.pi_web_config_dir / "config.json")
         env["PI_WEB_HOST"] = "127.0.0.1"
@@ -1102,18 +1334,21 @@ class HomeAgentSupervisor:
             env["PI_WEB_HOST_ACCESS"] = json.dumps({"mode": "any"})
         if self.options.gemini_api_key:
             env["GEMINI_API_KEY"] = self.options.gemini_api_key
+        else:
+            env.pop("GEMINI_API_KEY", None)
         return env
 
     def _on_agy_hub_line(self, line: str) -> None:
-        match = HUB_TOKEN_RE.search(line)
+        clean = _strip_ansi(line)
+        match = HUB_TOKEN_RE.search(clean)
         if match:
             with self.lock:
                 self.agy_hub_ready = True
                 self._agy_hub_token = match.group(2)
             LOG.info("[agy-hub] Local Antigravity Web Hub is listening on port %s", match.group(1))
-        elif line.strip():
-            if "#t=" not in line:
-                LOG.info("[agy-hub] %s", line)
+        elif clean.strip():
+            if "#t=" not in clean:
+                LOG.info("[agy-hub] %s", _redact_log_line(clean))
 
     def _ttyd_cmd(self) -> list[str]:
         theme_json = (
@@ -1186,13 +1421,121 @@ class HomeAgentSupervisor:
 
     def hub_redirect_location(self) -> str | None:
         with self.lock:
-            if self.options.enable_agy_hub and self._agy_hub_token:
+            if self.options.enable_agy_hub and self._agy_hub_token and self.agy_hub_ready:
                 return f"agy-hub/#t={self._agy_hub_token}"
             return None
+
+    def get_logs(self, *, service: str = "", limit: int = 120) -> dict[str, Any]:
+        """Return recent redacted logs for supervisor and managed services."""
+        capped = max(10, min(int(limit), 250))
+        with self.lock:
+            all_procs: dict[str, ManagedProcess] = {svc.name: svc for svc in self.services}
+            if self.agy_rc_proc is not None:
+                all_procs["agy-remote-control"] = self.agy_rc_proc
+            if self.agy_hub_proc is not None:
+                all_procs["agy-hub"] = self.agy_hub_proc
+
+        wanted = (service or "").strip().lower()
+        if wanted in ("", "supervisor"):
+            lines = self._mem_log_handler.recent(capped)
+            return {
+                "ok": True,
+                "service": "supervisor",
+                "available": ["supervisor", *sorted(all_procs.keys())],
+                "lines": lines,
+            }
+        proc = all_procs.get(wanted)
+        if proc is None:
+            return {
+                "ok": False,
+                "service": wanted,
+                "available": ["supervisor", *sorted(all_procs.keys())],
+                "lines": [],
+                "error": f"Unknown service: {wanted}",
+            }
+        return {
+            "ok": True,
+            "service": wanted,
+            "state": proc.state(),
+            "last_exit_code": proc.last_exit_code,
+            "available": ["supervisor", *sorted(all_procs.keys())],
+            "lines": proc.recent_logs(capped),
+        }
+
+    def restart_service(self, service: str) -> dict[str, Any]:
+        """Manually restart a named managed service and clear its backoff/circuit-breaker."""
+        target = (service or "").strip().lower()
+        if target in ("pi-web", "pi_web", "pi-web-server", "pi-web-sessiond"):
+            with self.lock:
+                if not self.options.enable_pi_web:
+                    raise ValueError("PI WEB is disabled in Settings.")
+                pi_sessiond = next((s for s in self.services if s.name == "pi-web-sessiond"), None)
+                pi_server = next((s for s in self.services if s.name == "pi-web-server"), None)
+            if pi_server is not None:
+                pi_server.stop(grace_s=4.0)
+            if pi_sessiond is not None:
+                pi_sessiond.stop(grace_s=4.0)
+                pi_sessiond.reset_and_start()
+                self._wait_for_sessiond_ready(pi_sessiond)
+            if pi_server is not None:
+                pi_server.reset_and_start()
+            return {"ok": True, "restarted": "pi-web", "status": self.status_snapshot()}
+
+        if target in ("agy-remote-control", "agy_rc", "antigravity"):
+            with self.lock:
+                if not (self.agy_remote_enabled and self.agy_signed_in):
+                    raise ValueError("Antigravity Remote Control requires sign-in and must be enabled.")
+                rc_proc = self._ensure_agy_rc_proc()
+            rc_proc.stop(grace_s=4.0)
+            rc_proc.reset_and_start()
+            return {"ok": True, "restarted": "agy-remote-control", "status": self.status_snapshot()}
+
+        if target in ("agy-hub", "agy_hub"):
+            with self.lock:
+                if not self.options.enable_agy_hub or self.agy_hub_proc is None:
+                    raise ValueError("Antigravity Local Hub is disabled in Settings.")
+                hub_proc = self.agy_hub_proc
+                self.agy_hub_ready = False
+                self._agy_hub_token = ""
+            hub_proc.stop(grace_s=4.0)
+            hub_proc.reset_and_start()
+            return {"ok": True, "restarted": "agy-hub", "status": self.status_snapshot()}
+
+        if target in ("ttyd", "terminal"):
+            with self.lock:
+                ttyd = self.ttyd_proc
+            if ttyd is None:
+                raise ValueError("Terminal service is not initialized.")
+            ttyd.stop(grace_s=3.0)
+            ttyd.reset_and_start()
+            return {"ok": True, "restarted": "ttyd", "status": self.status_snapshot()}
+
+        raise ValueError(f"Unsupported service to restart: {service!r}")
+
+    def start_browser(self) -> dict[str, Any]:
+        """Discover and start the companion Playwright Browser App on demand and refresh status."""
+        with self.lock:
+            opts = self.options
+        err = ""
+        try:
+            resolve_browser_endpoint(opts, auto_start=True, wait_timeout_s=120.0)
+        except Exception as exc:
+            err = str(exc)
+        snapshot = probe_browser_status(opts)
+        with self.lock:
+            self.browser_status = snapshot
+            self.browser_last_check = time.monotonic()
+        return {
+            "ok": not err and snapshot.get("state") == "ready",
+            "error": err,
+            "browser": snapshot,
+            "status": self.status_snapshot(),
+        }
 
     def status_snapshot(self) -> dict[str, Any]:
         with self.lock:
             svc_map = {svc.name: svc.state() for svc in self.services}
+            pi_sessiond_proc = next((svc for svc in self.services if svc.name == "pi-web-sessiond"), None)
             pi_server_proc = next((svc for svc in self.services if svc.name == "pi-web-server"), None)
             pi_uptime_s: int | None = None
             if pi_server_proc is not None and pi_server_proc.running and pi_server_proc.started_at > 0:
@@ -1200,6 +1543,7 @@ class HomeAgentSupervisor:
 
             rc_state = "disabled"
             rc_uptime_s: int | None = None
+            rc_last_exit: int | None = None
             if self.agy_remote_enabled:
                 if not self.agy_signed_in:
                     rc_state = "awaiting_login"
@@ -1207,18 +1551,23 @@ class HomeAgentSupervisor:
                     rc_state = "seeding_welcome"
                 elif self.agy_rc_proc is not None:
                     rc_state = self.agy_rc_proc.state()
+                    rc_last_exit = self.agy_rc_proc.last_exit_code
                     if self.agy_rc_proc.running and self.agy_rc_proc.started_at > 0:
                         rc_uptime_s = max(0, int(time.monotonic() - self.agy_rc_proc.started_at))
 
             hub_state = "disabled"
+            hub_last_exit: int | None = None
             if self.options.enable_agy_hub:
                 hub_state = self.agy_hub_proc.state() if self.agy_hub_proc else "stopped"
+                hub_last_exit = self.agy_hub_proc.last_exit_code if self.agy_hub_proc else None
 
             stats_payload = dict(self.agy_stats)
             stats_payload["uptime_seconds"] = rc_uptime_s
 
             pi_stats_payload = dict(self.pi_web_stats)
             pi_stats_payload["uptime_seconds"] = pi_uptime_s
+
+            pi_auth_ready = self._pi_auth_ready()
 
             return {
                 "app_version": self.app_version,
@@ -1228,6 +1577,7 @@ class HomeAgentSupervisor:
                 "working_directory": self.options.working_directory,
                 "default_ui": self.options.default_ui,
                 "theme": self.options.terminal_theme,
+                "resetting": self._resetting,
                 "versions": {
                     "agy": self.agy_version,
                     "pi": self.pi_version,
@@ -1237,6 +1587,12 @@ class HomeAgentSupervisor:
                         "enabled": self.options.enable_pi_web,
                         "sessiond": svc_map.get("pi-web-sessiond", "disabled"),
                         "server": svc_map.get("pi-web-server", "disabled"),
+                        "auth_ready": pi_auth_ready,
+                        "last_exit_code": (
+                            pi_server_proc.last_exit_code
+                            if pi_server_proc and pi_server_proc.last_exit_code not in (None, 0)
+                            else (pi_sessiond_proc.last_exit_code if pi_sessiond_proc else None)
+                        ),
                         "stats": pi_stats_payload,
                     },
                     "antigravity": {
@@ -1247,15 +1603,18 @@ class HomeAgentSupervisor:
                         "auto_seed_welcome": self.agy_auto_seed_welcome,
                         "remote_control_enabled": self.agy_remote_enabled,
                         "remote_control_state": rc_state,
+                        "last_exit_code": rc_last_exit,
                         "remote_url": "https://antigravity.google.com",
                         "hub_enabled": self.options.enable_agy_hub,
                         "hub_state": hub_state,
                         "hub_ready": self.agy_hub_ready,
+                        "hub_last_exit_code": hub_last_exit,
                         "stats": stats_payload,
                     },
                     "terminal": {
                         "state": svc_map.get("ttyd", "stopped"),
                         "persistence": self.options.terminal_persistence,
+                        "last_exit_code": self.ttyd_proc.last_exit_code if self.ttyd_proc else None,
                     },
                 },
                 "gemini_api_key_configured": bool(self.options.gemini_api_key),
@@ -1467,17 +1826,10 @@ class HomeAgentSupervisor:
                 # 5. Restart PI WEB cleanly against the fresh PI_WEB_DATA_DIR
                 if full_purge:
                     if pi_sessiond is not None:
-                        pi_sessiond.tripped = False
-                        pi_sessiond.fast_fails = 0
-                        pi_sessiond.next_start_at = 0.0
-                        pi_sessiond.start()
-                        if pi_sessiond.running:
-                            time.sleep(0.5)
+                        pi_sessiond.reset_and_start()
+                        self._wait_for_sessiond_ready(pi_sessiond)
                     if pi_server is not None:
-                        pi_server.tripped = False
-                        pi_server.fast_fails = 0
-                        pi_server.next_start_at = 0.0
-                        pi_server.start()
+                        pi_server.reset_and_start()
             finally:
                 with self.lock:
                     self._resetting = False
@@ -1496,6 +1848,19 @@ class HomeAgentSupervisor:
         with self.lock:
             return options_to_dict(self.options, include_secrets=False)
 
+    def _run_extra_npm_async(self, opts: AppOptions) -> None:
+        if not opts.extra_npm_packages:
+            return
+
+        def _worker() -> None:
+            with self._npm_lock:
+                try:
+                    install_extra_npm_packages(opts, self.paths)
+                except Exception as exc:
+                    LOG.warning("Background extra npm install failed: %s", exc)
+
+        threading.Thread(target=_worker, name="extra-npm-install", daemon=True).start()
+
     def update_settings(
         self,
         payload: dict[str, Any],
@@ -1510,6 +1875,10 @@ class HomeAgentSupervisor:
             if reset_defaults:
                 new_opts = AppOptions()
             else:
+                if "working_directory" in payload:
+                    raw_wd = str(payload.get("working_directory") or "").strip()
+                    if raw_wd and raw_wd != prev.working_directory:
+                        validate_working_directory(raw_wd)
                 new_opts = parse_options(payload, base=prev)
 
             save_options(new_opts, self._settings_file)
@@ -1537,6 +1906,9 @@ class HomeAgentSupervisor:
                 except Exception as exc:
                     LOG.warning("Could not re-provision %s after settings update: %s", step_name, exc)
 
+            with self.lock:
+                self._user_md_sig = self._read_user_md_sig(new_opts.working_directory)
+
             # Reload nginx if Ingress routing changed
             nginx_changed = (
                 prev.default_ui != new_opts.default_ui
@@ -1555,7 +1927,7 @@ class HomeAgentSupervisor:
                 except Exception as exc:
                     LOG.debug("nginx reload skipped: %s", exc)
 
-            # Apply PI WEB daemon changes
+            # Apply PI WEB daemon changes (always stop pi-web-server BEFORE pi-web-sessiond)
             pi_changed = (
                 prev.enable_pi_web != new_opts.enable_pi_web
                 or prev.pi_web_allowed_hosts != new_opts.pi_web_allowed_hosts
@@ -1565,57 +1937,41 @@ class HomeAgentSupervisor:
                 or prev.enable_playwright_mcp != new_opts.enable_playwright_mcp
             )
             if pi_changed:
-                old_pi_procs: list[ManagedProcess] = []
+                old_server: ManagedProcess | None = None
+                old_sessiond: ManagedProcess | None = None
                 with self.lock:
-                    old_pi_procs = [s for s in self.services if s.name in {"pi-web-server", "pi-web-sessiond"}]
+                    old_server = next((s for s in self.services if s.name == "pi-web-server"), None)
+                    old_sessiond = next((s for s in self.services if s.name == "pi-web-sessiond"), None)
                     self.services = [s for s in self.services if s.name not in {"pi-web-server", "pi-web-sessiond"}]
                     self.pi_web_stats = self._empty_pi_web_stats()
                     self.pi_web_last_stats_check = 0.0
-                for proc in old_pi_procs:
-                    proc.stop(grace_s=4.0)
-                if new_opts.enable_pi_web and old_pi_procs:
-                    with self.lock:
-                        new_sessiond = ManagedProcess(
-                            "pi-web-sessiond",
-                            ["pi-web-sessiond"],
-                            cwd=new_opts.working_directory,
-                            env=self.base_env,
-                        )
-                        new_server = ManagedProcess(
-                            "pi-web-server",
-                            ["pi-web-server"],
-                            cwd=new_opts.working_directory,
-                            env=self.base_env,
-                        )
-                        self.services.insert(0, new_server)
-                        self.services.insert(0, new_sessiond)
-                    new_sessiond.start()
-                    if new_sessiond.running:
-                        time.sleep(0.3)
-                    new_server.start()
-                elif new_opts.enable_pi_web and self.ttyd_proc is not None:
-                    # PI WEB was previously disabled while supervisor was running: start it now
-                    with self.lock:
-                        new_sessiond = ManagedProcess(
-                            "pi-web-sessiond",
-                            ["pi-web-sessiond"],
-                            cwd=new_opts.working_directory,
-                            env=self.base_env,
-                        )
-                        new_server = ManagedProcess(
-                            "pi-web-server",
-                            ["pi-web-server"],
-                            cwd=new_opts.working_directory,
-                            env=self.base_env,
-                        )
-                        self.services.insert(0, new_server)
-                        self.services.insert(0, new_sessiond)
-                    new_sessiond.start()
-                    if new_sessiond.running:
-                        time.sleep(0.3)
-                    new_server.start()
+                if old_server is not None:
+                    old_server.stop(grace_s=4.0)
+                if old_sessiond is not None:
+                    old_sessiond.stop(grace_s=4.0)
 
-            # Apply terminal (ttyd) changes if ttyd is active
+                had_runtime = (old_server is not None or old_sessiond is not None or self.ttyd_proc is not None)
+                if new_opts.enable_pi_web and had_runtime:
+                    new_sessiond = ManagedProcess(
+                        "pi-web-sessiond",
+                        ["pi-web-sessiond"],
+                        cwd=new_opts.working_directory,
+                        env=self.base_env,
+                    )
+                    new_server = ManagedProcess(
+                        "pi-web-server",
+                        ["pi-web-server"],
+                        cwd=new_opts.working_directory,
+                        env=self.base_env,
+                    )
+                    new_sessiond.start()
+                    self._wait_for_sessiond_ready(new_sessiond)
+                    new_server.start()
+                    with self.lock:
+                        self.services.insert(0, new_server)
+                        self.services.insert(0, new_sessiond)
+
+            # Apply terminal (ttyd) changes — stop old ttyd BEFORE registering new ttyd so port 7681 is free
             ttyd_changed = (
                 prev.terminal_font_size != new_opts.terminal_font_size
                 or prev.terminal_theme != new_opts.terminal_theme
@@ -1625,6 +1981,9 @@ class HomeAgentSupervisor:
             )
             if ttyd_changed and self.ttyd_proc is not None and self.ttyd_proc.running:
                 old_ttyd = self.ttyd_proc
+                with self.lock:
+                    self.services = [s for s in self.services if s is not old_ttyd]
+                old_ttyd.stop(grace_s=3.0)
                 new_ttyd = ManagedProcess(
                     "ttyd",
                     self._ttyd_cmd(),
@@ -1632,13 +1991,12 @@ class HomeAgentSupervisor:
                     env=self.base_env,
                     max_fast_fails=None,
                 )
-                with self.lock:
-                    self.services = [new_ttyd if s is old_ttyd else s for s in self.services]
-                    self.ttyd_proc = new_ttyd
-                old_ttyd.stop(grace_s=3.0)
                 new_ttyd.start()
+                with self.lock:
+                    self.ttyd_proc = new_ttyd
+                    self.services.append(new_ttyd)
 
-            # Apply Antigravity Remote Control changes if currently live
+            # Apply Antigravity Remote Control & Local Hub changes
             agy_changed = (
                 prev.agy_remote_name != new_opts.agy_remote_name
                 or prev.agy_default_mode != new_opts.agy_default_mode
@@ -1664,24 +2022,32 @@ class HomeAgentSupervisor:
                         LOG.warning("Could not re-write antigravity config after Remote Control stop: %s", exc)
                 if restart_rc:
                     now = time.monotonic()
+                    proc_to_tick: ManagedProcess | None = None
                     with self.lock:
                         if not self._resetting and not self._agy_welcome_seeding:
-                            proc = self._ensure_agy_rc_proc()
-                            proc.tripped = False
-                            proc.fast_fails = 0
-                            proc.next_start_at = 0.0
-                            proc.tick(now)
+                            proc_to_tick = self._ensure_agy_rc_proc()
+                            proc_to_tick.tripped = False
+                            proc_to_tick.tripped_at = 0.0
+                            proc_to_tick.fast_fails = 0
+                            proc_to_tick.next_start_at = 0.0
+                    if proc_to_tick is not None:
+                        proc_to_tick.tick(now)
 
-            # Apply Antigravity Local Hub toggle
-            if prev.enable_agy_hub != new_opts.enable_agy_hub:
+            # Apply Antigravity Local Hub toggle or restart on agy_changed
+            hub_needs_rebuild = (prev.enable_agy_hub != new_opts.enable_agy_hub) or (
+                agy_changed and new_opts.enable_agy_hub
+            )
+            if hub_needs_rebuild:
                 old_hub: ManagedProcess | None = None
                 with self.lock:
                     old_hub = self.agy_hub_proc
-                    if not new_opts.enable_agy_hub:
-                        self.agy_hub_proc = None
-                        self.agy_hub_ready = False
-                        self._agy_hub_token = ""
-                    elif self.agy_hub_proc is None:
+                    self.agy_hub_proc = None
+                    self.agy_hub_ready = False
+                    self._agy_hub_token = ""
+                if old_hub is not None:
+                    old_hub.stop(grace_s=4.0)
+                if new_opts.enable_agy_hub:
+                    with self.lock:
                         self.agy_hub_proc = ManagedProcess(
                             "agy-hub",
                             ["agy", "--hub", "--hub-port", "4400"],
@@ -1689,17 +2055,11 @@ class HomeAgentSupervisor:
                             env=self.base_env,
                             on_line=self._on_agy_hub_line,
                         )
-                if not new_opts.enable_agy_hub and old_hub is not None:
-                    old_hub.stop(grace_s=4.0)
 
-            # Install newly added extra npm packages asynchronously
+            # Install newly added extra npm packages asynchronously behind lock
             added_pkgs = tuple(p for p in new_opts.extra_npm_packages if p not in set(prev.extra_npm_packages))
             if added_pkgs:
-                threading.Thread(
-                    target=lambda: install_extra_npm_packages(new_opts, self.paths),
-                    name="extra-npm-install",
-                    daemon=True,
-                ).start()
+                self._run_extra_npm_async(new_opts)
 
             return {
                 "ok": True,
@@ -1707,10 +2067,17 @@ class HomeAgentSupervisor:
                 "status": self.status_snapshot(),
             }
 
-    def _start_status_api(self) -> None:
+    def _start_status_api(self, port: int = 8098) -> None:
         supervisor = self
 
         class Handler(http.server.BaseHTTPRequestHandler):
+            def setup(self) -> None:
+                super().setup()
+                try:
+                    self.connection.settimeout(30.0)
+                except OSError:
+                    pass
+
             def _send_json(self, status: int, payload: Any) -> None:
                 body = json.dumps(payload).encode("utf-8")
                 self.send_response(status)
@@ -1720,8 +2087,29 @@ class HomeAgentSupervisor:
                 self.end_headers()
                 self.wfile.write(body)
 
+            def _read_json_body(self) -> tuple[dict[str, Any] | None, tuple[int, str] | None]:
+                raw_clen = self.headers.get("Content-Length")
+                if raw_clen is None or raw_clen == "":
+                    return {}, None
+                if not raw_clen.strip().isdigit():
+                    return None, (400, "Invalid Content-Length header")
+                clen = int(raw_clen.strip())
+                if clen > MAX_POST_BODY_BYTES:
+                    return None, (413, "Request body exceeds 64 KiB limit")
+                if clen == 0:
+                    return {}, None
+                raw = self.rfile.read(clen)
+                try:
+                    parsed = json.loads(raw.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    return None, (400, f"Invalid JSON body: {exc}")
+                if not isinstance(parsed, dict):
+                    return None, (400, "JSON request body must be an object")
+                return parsed, None
+
             def do_GET(self) -> None:  # noqa: N802
-                path = self.path.split("?", 1)[0]
+                parsed_url = urllib.parse.urlsplit(self.path)
+                path = parsed_url.path
                 if path == "/healthz":
                     healthy = supervisor.is_healthy()
                     body = b"ok\n" if healthy else b"degraded: terminal not running\n"
@@ -1741,6 +2129,18 @@ class HomeAgentSupervisor:
                     self._send_json(200, {"ok": True, "settings": supervisor.get_settings()})
                     return
 
+                if path == "/api/logs":
+                    qs = urllib.parse.parse_qs(parsed_url.query)
+                    svc = (qs.get("service") or [""])[0]
+                    raw_limit = (qs.get("limit") or ["120"])[0]
+                    try:
+                        limit = int(raw_limit)
+                    except ValueError:
+                        limit = 120
+                    payload = supervisor.get_logs(service=svc, limit=limit)
+                    self._send_json(200 if payload.get("ok") else 404, payload)
+                    return
+
                 if path == "/api/hub-redirect":
                     location = supervisor.hub_redirect_location()
                     if not location:
@@ -1758,25 +2158,32 @@ class HomeAgentSupervisor:
                 self.end_headers()
 
             def do_POST(self) -> None:  # noqa: N802
-                path = self.path.split("?", 1)[0]
-                clen = int(self.headers.get("Content-Length", "0") or "0")
-                raw = self.rfile.read(min(clen, 32768)) if clen > 0 else b""
-                try:
-                    data = json.loads(raw.decode("utf-8")) if raw else {}
-                    if not isinstance(data, dict):
-                        data = {}
-                except Exception:
-                    data = {}
+                path = urllib.parse.urlsplit(self.path).path
+                data, body_err = self._read_json_body()
+                if body_err is not None or data is None:
+                    code, msg = body_err or (400, "Invalid request body")
+                    self._send_json(code, {"ok": False, "error": msg})
+                    return
+
+                if path != "/api/reset":
+                    with supervisor.lock:
+                        if supervisor._resetting:
+                            self._send_json(409, {"ok": False, "error": "Reset in progress; please retry shortly."})
+                            return
 
                 if path == "/api/settings":
-                    reset_defaults = bool(data.get("reset_defaults", False))
-                    result = supervisor.update_settings(data, reset_defaults=reset_defaults)
+                    reset_defaults = _as_bool(data.get("reset_defaults"), False)
+                    try:
+                        result = supervisor.update_settings(data, reset_defaults=reset_defaults)
+                    except ValueError as exc:
+                        self._send_json(400, {"ok": False, "error": str(exc)})
+                        return
                     self._send_json(200, result)
                     return
 
                 if path == "/api/agy/setup":
-                    force_login = bool(data.get("force_login", False))
-                    auto_seed = bool(data["auto_seed_welcome"]) if "auto_seed_welcome" in data else None
+                    force_login = _as_bool(data.get("force_login"), False)
+                    auto_seed = _as_bool(data["auto_seed_welcome"], True) if "auto_seed_welcome" in data else None
                     result = supervisor.trigger_agy_setup(
                         force_login=force_login,
                         auto_seed_welcome=auto_seed,
@@ -1785,7 +2192,7 @@ class HomeAgentSupervisor:
                     return
 
                 if path == "/api/agy/remote-control":
-                    enabled = bool(data.get("enabled", True))
+                    enabled = _as_bool(data.get("enabled"), True)
                     snap = supervisor.set_agy_remote_enabled(enabled)
                     self._send_json(200, {"ok": True, "status": snap})
                     return
@@ -1805,9 +2212,29 @@ class HomeAgentSupervisor:
                     self._send_json(200, result)
                     return
 
+                if path == "/api/agy/skip-welcome":
+                    result = supervisor.skip_welcome_seed()
+                    self._send_json(200, result)
+                    return
+
+                if path == "/api/services/restart":
+                    service_name = str(data.get("service") or "").strip()
+                    try:
+                        result = supervisor.restart_service(service_name)
+                    except ValueError as exc:
+                        self._send_json(400, {"ok": False, "error": str(exc)})
+                        return
+                    self._send_json(200, result)
+                    return
+
+                if path == "/api/browser/start":
+                    result = supervisor.start_browser()
+                    self._send_json(200 if result.get("ok") else 503, result)
+                    return
+
                 if path == "/api/reset":
-                    full_purge = bool(data.get("full_purge", data.get("purge_all", False)))
-                    purge_user_notes = bool(data.get("purge_user_notes", False))
+                    full_purge = _as_bool(data.get("full_purge", data.get("purge_all")), False)
+                    purge_user_notes = _as_bool(data.get("purge_user_notes"), False)
                     result = supervisor.reset_onboarding(
                         full_purge=full_purge,
                         purge_user_notes=purge_user_notes,
@@ -1821,23 +2248,24 @@ class HomeAgentSupervisor:
             def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
                 return
 
-        self._http_server = http.server.ThreadingHTTPServer(("127.0.0.1", 8098), Handler)
+        self._http_server = _StatusHTTPServer(("127.0.0.1", port), Handler)
         thread = threading.Thread(target=self._http_server.serve_forever, name="status-api", daemon=True)
         thread.start()
         LOG.info("Status/health API listening on 127.0.0.1:8098")
 
     def _maybe_probe_agy_stats(self, now: float) -> None:
         with self.lock:
-            if self._resetting or not self.agy_signed_in or self._agy_stats_probing:
+            if self._resetting or not self.agy_signed_in or self._agy_stats_probing or self._agy_welcome_seeding:
                 return
             if self.agy_last_stats_check > 0.0 and now - self.agy_last_stats_check < 15.0:
                 return
             self._agy_stats_probing = True
             self.agy_last_stats_check = now
+            env_copy = dict(self.base_env)
 
         def _probe() -> None:
             try:
-                stats = probe_agy_stats(self.base_env)
+                stats = probe_agy_stats(env_copy)
                 with self.lock:
                     if self.agy_signed_in and not self._resetting:
                         self.agy_stats = stats
@@ -1868,35 +2296,70 @@ class HomeAgentSupervisor:
 
         threading.Thread(target=_probe, name="pi-web-stats-probe", daemon=True).start()
 
+    def _maybe_probe_agy_auth(self, now: float) -> None:
+        with self.lock:
+            if self._resetting or self._agy_auth_probing:
+                return
+            fast_poll = now < self._agy_fast_poll_until and not self.agy_signed_in
+            check_interval = 2.0 if fast_poll else (60.0 if self.agy_signed_in else 15.0)
+            if self.agy_last_auth_check > 0.0 and now - self.agy_last_auth_check < check_interval:
+                return
+            self._agy_auth_probing = True
+            env_copy = dict(self.base_env)
+
+        def _probe() -> None:
+            rc_to_stop: ManagedProcess | None = None
+            start_rc = False
+            try:
+                auth = probe_agy_auth(env_copy)
+                probe_now = time.monotonic()
+                with self.lock:
+                    if self._resetting:
+                        return
+                    prev, signed_in = self._apply_agy_auth_locked(auth, probe_now)
+                    remote_enabled = self.agy_remote_enabled
+                    if remote_enabled and not signed_in and prev:
+                        rc_to_stop = self.agy_rc_proc
+                    elif remote_enabled and signed_in and not prev:
+                        start_rc = True
+
+                if start_rc:
+                    LOG.info("Antigravity CLI authentication detected; preparing Remote Control server")
+                    if not self._maybe_start_welcome_seed():
+                        proc_to_reset: ManagedProcess | None = None
+                        with self.lock:
+                            if not self._resetting:
+                                proc_to_reset = self._ensure_agy_rc_proc()
+                                proc_to_reset.tripped = False
+                                proc_to_reset.tripped_at = 0.0
+                                proc_to_reset.fast_fails = 0
+                                proc_to_reset.next_start_at = 0.0
+                        if proc_to_reset is not None:
+                            proc_to_reset.tick(time.monotonic())
+                elif rc_to_stop is not None:
+                    LOG.warning("Antigravity CLI credentials no longer valid; pausing Remote Control server")
+                    rc_to_stop.stop(grace_s=4.0)
+            finally:
+                with self.lock:
+                    self._agy_auth_probing = False
+
+        threading.Thread(target=_probe, name="agy-auth-probe", daemon=True).start()
+
     def _tick_agy(self, now: float) -> None:
         with self.lock:
             if self._resetting:
                 return
+            hub_proc = self.agy_hub_proc
 
-        if self.agy_hub_proc is not None:
-            self.agy_hub_proc.tick(now)
+        if hub_proc is not None:
+            hub_proc.tick(now)
+            if not hub_proc.running:
+                with self.lock:
+                    if self.agy_hub_ready or self._agy_hub_token:
+                        self.agy_hub_ready = False
+                        self._agy_hub_token = ""
 
-        fast_poll = now < self._agy_fast_poll_until and not self.agy_signed_in
-        check_interval = 2.0 if fast_poll else (60.0 if self.agy_signed_in else 15.0)
-        if now - self.agy_last_auth_check >= check_interval:
-            auth = probe_agy_auth(self.base_env)
-            with self.lock:
-                if self._resetting:
-                    return
-                prev, signed_in = self._apply_agy_auth_locked(auth, now)
-                remote_enabled = self.agy_remote_enabled
-            if remote_enabled:
-                if signed_in and not prev:
-                    LOG.info("Antigravity CLI authentication detected; preparing Remote Control server")
-                    if not self._maybe_start_welcome_seed():
-                        proc = self._ensure_agy_rc_proc()
-                        proc.tripped = False
-                        proc.fast_fails = 0
-                        proc.next_start_at = 0.0
-                elif not signed_in and prev:
-                    LOG.warning("Antigravity CLI credentials no longer valid; pausing Remote Control server")
-                    if self.agy_rc_proc is not None:
-                        self.agy_rc_proc.stop()
+        self._maybe_probe_agy_auth(now)
 
         with self.lock:
             if self._resetting:
@@ -1905,20 +2368,32 @@ class HomeAgentSupervisor:
 
         if rc_ready:
             if not self._maybe_start_welcome_seed():
-                self._ensure_agy_rc_proc().tick(now)
+                with self.lock:
+                    rc_proc = self._ensure_agy_rc_proc() if not self._resetting else None
+                if rc_proc is not None:
+                    rc_proc.tick(now)
 
         if self.agy_signed_in:
             self._maybe_probe_agy_stats(now)
 
     def _tick_browser(self, now: float) -> None:
-        if now - self.browser_last_check < 30.0:
-            return
-        self.browser_last_check = now
+        with self.lock:
+            if self._browser_probing:
+                return
+            if self.browser_last_check > 0.0 and now - self.browser_last_check < 30.0:
+                return
+            self._browser_probing = True
+            self.browser_last_check = now
+            opts = self.options
 
         def _probe() -> None:
-            snapshot = probe_browser_status(self.options)
-            with self.lock:
-                self.browser_status = snapshot
+            try:
+                snapshot = probe_browser_status(opts)
+                with self.lock:
+                    self.browser_status = snapshot
+            finally:
+                with self.lock:
+                    self._browser_probing = False
 
         threading.Thread(target=_probe, name="browser-status-probe", daemon=True).start()
 
@@ -1929,11 +2404,13 @@ class HomeAgentSupervisor:
     def _tick_once(self, now: float) -> None:
         with self.lock:
             resetting = self._resetting
+            services_copy = list(self.services)
         if not resetting:
-            for svc in self.services:
+            for svc in services_copy:
                 svc.tick(now)
             self._tick_agy(now)
             self._maybe_probe_pi_web_stats(now)
+            self._maybe_sync_user_instructions(now)
         self._tick_browser(now)
 
     def run(self) -> int:
@@ -1943,10 +2420,13 @@ class HomeAgentSupervisor:
         self._init_services()
         self._start_status_api()
 
-        for svc in self.services:
+        for svc in list(self.services):
             svc.start()
             if svc.name == "pi-web-sessiond":
-                time.sleep(1.0)
+                self._wait_for_sessiond_ready(svc)
+
+        if self.options.extra_npm_packages:
+            self._run_extra_npm_async(self.options)
 
         LOG.info(
             "Home Agent ready (host=%s, default_ui=%s, pi_web=%s, agy_rc=%s, agy_preset=%s, agy_hub=%s)",
@@ -1968,16 +2448,54 @@ class HomeAgentSupervisor:
     def shutdown(self) -> None:
         LOG.info("Shutting down Home Agent services")
         self._cancel_welcome_seed()
-        if self.agy_rc_proc is not None:
-            self.agy_rc_proc.stop(grace_s=6.0)
-        if self.agy_hub_proc is not None:
-            self.agy_hub_proc.stop(grace_s=4.0)
-        # Gracefully stop processes inside detached tmux sessions before stopping ttyd
-        if self.options.terminal_persistence:
-            stop_tmux_sessions(grace_s=4.0)
-        for svc in reversed(self.services):
-            svc.stop(grace_s=4.0)
+
+        # Stop independent services in parallel under a tight grace window so container stop stays fast
+        with self.lock:
+            parallel_targets: list[ManagedProcess] = []
+            if self.agy_rc_proc is not None:
+                parallel_targets.append(self.agy_rc_proc)
+            if self.agy_hub_proc is not None:
+                parallel_targets.append(self.agy_hub_proc)
+            for svc in self.services:
+                if svc.name in ("pi-web-server", "nginx"):
+                    parallel_targets.append(svc)
+            remaining_targets = [s for s in reversed(self.services) if s not in parallel_targets]
+
+        threads: list[threading.Thread] = []
+        for proc in parallel_targets:
+            t = threading.Thread(target=proc.stop, kwargs={"grace_s": 4.0}, daemon=True)
+            t.start()
+            threads.append(t)
+
+        # Also stop any detached local `agy server` and tmux sessions in parallel with the above
+        def _stop_agy_server() -> None:
+            try:
+                subprocess.run(
+                    ["agy", "server", "stop"],
+                    env=self.base_env,
+                    capture_output=True,
+                    timeout=3.0,
+                    check=False,
+                )
+            except Exception:
+                pass
+
+        t_agy = threading.Thread(target=_stop_agy_server, daemon=True)
+        t_tmux = threading.Thread(target=stop_tmux_sessions, kwargs={"grace_s": 3.0}, daemon=True)
+        t_agy.start()
+        t_tmux.start()
+        threads.extend([t_agy, t_tmux])
+
+        for t in threads:
+            t.join(timeout=5.0)
+
+        # Stop pi-web-sessiond and ttyd after server & tmux have drained
+        for svc in remaining_targets:
+            svc.stop(grace_s=3.0)
+
         if self._http_server is not None:
             self._http_server.shutdown()
             self._http_server.server_close()
+
+        logging.getLogger("home-agent").removeHandler(self._mem_log_handler)
         LOG.info("Shutdown complete")

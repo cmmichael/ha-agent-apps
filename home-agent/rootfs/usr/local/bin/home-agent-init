@@ -24,7 +24,7 @@ def main() -> int:
     logging.getLogger("home-agent").info("Starting Home Agent with options: %s", options.redacted_summary())
 
     paths = RuntimePaths()
-    nginx_conf = provision_all(options, paths)
+    nginx_conf = provision_all(options, paths, skip_extra_npm=True)
     supervisor = HomeAgentSupervisor(options, paths, nginx_conf)
     return supervisor.run()
 

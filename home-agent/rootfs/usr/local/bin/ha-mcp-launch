@@ -6,5 +6,12 @@ export HA_URL="${HA_URL:-http://supervisor/core}"
 if [[ -z "${HA_TOKEN:-}" && -n "${SUPERVISOR_TOKEN:-}" ]]; then
     export HA_TOKEN="${SUPERVISOR_TOKEN}"
 fi
+if [[ -z "${HA_TOKEN:-}" ]]; then
+    echo "ha-mcp-launch: warning: neither HA_TOKEN nor SUPERVISOR_TOKEN is set" >&2
+fi
+
+_no_proxy_extra="supervisor,127.0.0.1,localhost"
+export NO_PROXY="${NO_PROXY:+${NO_PROXY},}${_no_proxy_extra}"
+export no_proxy="${no_proxy:+${no_proxy},}${_no_proxy_extra}"
 
 exec /opt/ha-mcp-venv/bin/hass-mcp "$@"

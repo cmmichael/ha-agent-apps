@@ -45,7 +45,7 @@ EMAIL_ALLOW_DOMAINS = (
     "@localhost",
     "@users.noreply.github.com",
 )
-EMAIL_ALLOW_LOCAL_PREFIXES = ("noreply@", "no-reply@", "dependabot@", "actions@")
+EMAIL_ALLOW_LOCAL_PREFIXES = ("noreply@", "no-reply@", "dependabot@", "actions@", "git@")
 
 PHONE_LABELED_RE = re.compile(
     r"(?i)\b(?:phone|telephone|tel|mobile|cell|sms)\s*[:=]\s*['\"]?\+?[0-9][0-9().\s-]{7,}[0-9]"
@@ -143,23 +143,36 @@ SECRET_CONTENT_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}\b")),
     ("Anthropic API key", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}\b")),
     ("OpenAI-style API key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}\b")),
-    ("JWT / HA long-lived token", re.compile(r"\beyJhbGciOi[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")),
+    ("AWS access key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("GitLab personal access token", re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}\b")),
+    ("Slack token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
+    ("JWT / HA long-lived token", re.compile(r"\beyJ(?:hbGciOi|0eXAiOi)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")),
 )
 
 SECRET_FILENAME_PATTERNS: tuple[re.Pattern[str], ...] = (
-    re.compile(r"(^|/)secrets\.yaml$"),
-    re.compile(r"(^|/)\.git-credentials$"),
-    re.compile(r"(^|/)\.netrc$"),
-    re.compile(r"(^|/)\.env(\.[^/]+)?$"),
-    re.compile(r"(^|/)\.hygiene-denylist$"),
-    re.compile(r"(^|/)SERVICE_ACCOUNT\.json$"),
-    re.compile(r"\.(pem|key|p12|pfx|jks|ppk|kdbx|token)$"),
+    re.compile(r"(^|/)secrets\.yaml$", re.IGNORECASE),
+    re.compile(r"(^|/)\.git-credentials$", re.IGNORECASE),
+    re.compile(r"(^|/)\.netrc$", re.IGNORECASE),
+    re.compile(r"(^|/)\.env(\.[^/]+)?$", re.IGNORECASE),
+    re.compile(r"(^|/)\.hygiene-denylist$", re.IGNORECASE),
+    re.compile(r"(^|/)SERVICE_ACCOUNT\.json$", re.IGNORECASE),
+    re.compile(r"\.(pem|key|p12|pfx|jks|ppk|kdbx|token)$", re.IGNORECASE),
 )
 
-# Generic HA words never treated as instance-specific leaks when derived from .storage
+# Generic HA words and common English nouns/names never treated as instance-specific leaks when derived from .storage
 GENERIC_HA_WORDS = frozenset({
     "home",
     "house",
+    "main",
+    "office",
+    "studio",
+    "apartment",
+    "guest",
+    "kitchen",
+    "bedroom",
+    "garage",
+    "living",
+    "family",
     "default",
     "localhost",
     "homeassistant",
@@ -169,6 +182,18 @@ GENERIC_HA_WORDS = frozenset({
     "admin",
     "user",
     "owner",
+    "mark",
+    "will",
+    "grant",
+    "bill",
+    "grace",
+    "page",
+    "june",
+    "chase",
+    "north",
+    "south",
+    "east",
+    "west",
 })
 
 
@@ -196,6 +221,18 @@ def _word_boundary_pattern(term: str) -> re.Pattern[str]:
     prefix = r"\b" if term[0].isalnum() else ""
     suffix = r"\b" if term[-1].isalnum() else ""
     return re.compile(f"(?i){prefix}{escaped}{suffix}")
+
+
+def _coordinate_prefixes(value: float) -> list[str]:
+    """Return deduplicated rounded and truncated 3-decimal coordinate prefixes."""
+    rounded = f"{value:.3f}"
+    raw = f"{value:.9f}"
+    whole, _, frac = raw.partition(".")
+    truncated = f"{whole}.{frac[:3]}"
+    out = [rounded]
+    if truncated != rounded:
+        out.append(truncated)
+    return out
 
 
 def load_user_denylist(repo_root: pathlib.Path | None = None) -> list[DynamicRule]:
@@ -274,15 +311,14 @@ def load_live_ha_instance_rules(storage_dir: pathlib.Path = pathlib.Path("/homea
                 for coord_key in ("latitude", "longitude"):
                     coord = data.get(coord_key)
                     if isinstance(coord, (int, float)) and abs(float(coord)) > 0.001:
-                        # Match rounded 3-decimal prefix of the live instance coordinate
-                        prefix = f"{float(coord):.3f}"
-                        rules.append(
-                            DynamicRule(
-                                category="pii-gps",
-                                label=f"matches live Home Assistant {coord_key}",
-                                pattern=re.compile(re.escape(prefix)),
+                        for prefix in _coordinate_prefixes(float(coord)):
+                            rules.append(
+                                DynamicRule(
+                                    category="pii-gps",
+                                    label=f"matches live Home Assistant {coord_key}",
+                                    pattern=re.compile(r"(?<![0-9])" + re.escape(prefix)),
+                                )
                             )
-                        )
         except Exception:
             pass
 
@@ -409,7 +445,7 @@ def _check_filename(rel_path: str) -> list[Finding]:
 
 def _git_run(repo: pathlib.Path, *args: str) -> subprocess.CompletedProcess[bytes]:
     return subprocess.run(
-        ["git", "-C", str(repo), "-c", "core.quotePath=false", *args],
+        ["git", "-C", str(repo), "-c", "core.quotePath=false", "-c", "diff.noprefix=false", *args],
         capture_output=True,
         check=False,
     )
@@ -505,8 +541,8 @@ def scan_staged(repo: pathlib.Path, *, include_all_tracked: bool = False, includ
             if raw_name:
                 findings.extend(_check_filename(raw_name.decode("utf-8", errors="surrogateescape")))
 
-    diff_args = ["diff", "-U0", "--no-color", "HEAD"] if include_all_tracked else [
-        "diff", "--cached", "-U0", "--no-color"
+    diff_args = ["diff", "-U0", "--no-color", "--no-ext-diff", "HEAD"] if include_all_tracked else [
+        "diff", "--cached", "-U0", "--no-color", "--no-ext-diff"
     ]
     diff_res = _git_run(root, *diff_args)
     if diff_res.returncode == 0:
@@ -515,7 +551,7 @@ def scan_staged(repo: pathlib.Path, *, include_all_tracked: bool = False, includ
 
 
 def scan_outgoing_branch(repo: pathlib.Path, *, base_ref: str = "", include_live_ha: bool = True) -> list[Finding]:
-    """Scan unpushed / branch commits & diff before git push or gh pr create."""
+    """Scan unpushed / branch commits, filenames, and per-commit patches before git push or gh pr create."""
     root = _git_toplevel(repo)
     if root is None:
         return []
@@ -524,33 +560,47 @@ def scan_outgoing_branch(repo: pathlib.Path, *, base_ref: str = "", include_live
         dyn.extend(load_live_ha_instance_rules())
 
     candidates = [base_ref] if base_ref else []
-    candidates.extend(["@{u}", "origin/main", "origin/master", "HEAD~1"])
+    candidates.extend(["@{u}", "origin/main", "origin/master"])
 
-    rev_range = ""
+    rev_args: list[str] = []
     for cand in candidates:
         if not cand:
             continue
         chk = _git_run(root, "rev-parse", "--verify", "--quiet", cand)
         if chk.returncode == 0:
-            rev_range = f"{cand}..HEAD"
+            rev_args = [f"{cand}..HEAD"]
             break
 
+    if not rev_args:
+        # Check all local commits not yet on any remote (catches brand-new repos & multi-commit branches)
+        unpushed = _git_run(root, "rev-list", "HEAD", "--not", "--remotes")
+        if unpushed.returncode == 0 and unpushed.stdout.strip():
+            rev_args = ["HEAD", "--not", "--remotes"]
+        else:
+            chk_prev = _git_run(root, "rev-parse", "--verify", "--quiet", "HEAD~1")
+            rev_args = ["HEAD~1..HEAD"] if chk_prev.returncode == 0 else ["HEAD"]
+
     findings: list[Finding] = []
-    if rev_range:
-        log_res = _git_run(root, "log", "--format=%s%n%b", rev_range)
-        if log_res.returncode == 0:
-            findings.extend(
-                scan_text(log_res.stdout.decode("utf-8", errors="replace"), source="git-log", dynamic_rules=dyn)
-            )
-        diff_res = _git_run(root, "diff", "-U0", "--no-color", rev_range)
-        if diff_res.returncode == 0:
-            findings.extend(_parse_unified_diff_additions(diff_res.stdout.decode("utf-8", errors="replace"), dyn))
-    else:
-        show_res = _git_run(root, "show", "--format=%s%n%b", "-U0", "--no-color", "HEAD")
-        if show_res.returncode == 0:
-            findings.extend(
-                scan_text(show_res.stdout.decode("utf-8", errors="replace"), source="git-HEAD", dynamic_rules=dyn)
-            )
+    # 1. Commit messages across all outgoing commits
+    log_res = _git_run(root, "log", "--format=%s%n%b", *rev_args)
+    if log_res.returncode == 0:
+        findings.extend(
+            scan_text(log_res.stdout.decode("utf-8", errors="replace"), source="git-log", dynamic_rules=dyn)
+        )
+
+    # 2. Filenames added/modified/renamed in any outgoing commit
+    names_res = _git_run(root, "log", "--name-only", "-z", "--diff-filter=ACMR", "--format=", *rev_args)
+    if names_res.returncode == 0:
+        for raw_name in names_res.stdout.split(b"\0"):
+            cleaned = raw_name.strip(b"\r\n")
+            if cleaned:
+                findings.extend(_check_filename(cleaned.decode("utf-8", errors="surrogateescape")))
+
+    # 3. Per-commit patches (catches secrets added in commit 1 even if deleted in commit 2)
+    patch_res = _git_run(root, "log", "-p", "-U0", "--no-color", "--no-ext-diff", "--format=", *rev_args)
+    if patch_res.returncode == 0:
+        findings.extend(_parse_unified_diff_additions(patch_res.stdout.decode("utf-8", errors="replace"), dyn))
+
     return findings
 
 
@@ -558,37 +608,310 @@ def scan_outgoing_branch(repo: pathlib.Path, *, base_ref: str = "", include_live
 # Shell command inspection for AGY PreToolUse & Pi tool_call gates
 # ---------------------------------------------------------------------------
 
-GH_OUTBOUND_RE = re.compile(
-    r"(?:^|[;&|(\n])\s*gh\s+(?:"
-    r"pr\s+(?:create|edit|comment|review)\b"
-    r"|issue\s+(?:create|edit|comment)\b"
-    r"|release\s+(?:create|edit)\b"
-    r"|gist\s+create\b"
-    r"|api\b.*(?:-X\s*(?:POST|PATCH|PUT)|--method(?:=|\s+)(?:POST|PATCH|PUT)|\s-[fF]\s|--(?:raw-)?field|--input)"
-    r")"
-)
-GIT_COMMIT_RE = re.compile(r"(?:^|[;&|(\n])\s*git(?:\s+(?:-[A-Za-z]|--[A-Za-z-]+(?:=\S+)?)(?:\s+\S+)?)*\s+commit\b")
-GIT_PUSH_RE = re.compile(r"(?:^|[;&|(\n])\s*git(?:\s+(?:-[A-Za-z]|--[A-Za-z-]+(?:=\S+)?)(?:\s+\S+)?)*\s+push\b")
+ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+REDIRECT_IN_RE = re.compile(r"(?:^|[\s])<\s*(?:'([^']+)'|\"([^\"]+)\"|([^\s;&|<>]+))")
 
-CD_PREFIX_RE = re.compile(r"(?:^|[;&|\n])\s*cd\s+([^\s;&|]+)")
-GIT_C_FLAG_RE = re.compile(r"\bgit\s+(?:.*\s)?-C\s+([^\s;&|]+)")
-FILE_ARG_RE = re.compile(r"(?:--body-file|--notes-file|--input|--file|-F)\s*=?\s*([^\s;&|]+)")
-BASE_BRANCH_RE = re.compile(r"(?:--base|-B)\s*=?\s*([^\s;&|]+)")
+SHELL_WRAPPERS = frozenset({"env", "command", "sudo", "time", "nice", "nohup"})
+GIT_GLOBAL_VALUE_FLAGS = frozenset({
+    "-C",
+    "-c",
+    "--git-dir",
+    "--work-tree",
+    "--namespace",
+    "--super-prefix",
+    "--config-env",
+})
+GH_OUTBOUND_SUBCOMMANDS: dict[str, frozenset[str]] = {
+    "pr": frozenset({"create", "edit", "comment", "review", "merge", "close"}),
+    "issue": frozenset({"create", "edit", "comment", "close"}),
+    "release": frozenset({"create", "edit"}),
+    "gist": frozenset({"create", "edit"}),
+    "repo": frozenset({"create"}),
+}
+GH_MUTATING_METHODS = frozenset({"POST", "PATCH", "PUT"})
+FILE_VALUE_FLAGS = frozenset({"--body-file", "--notes-file", "--input", "--file", "-F"})
 
 
-def _resolve_command_dir(command: str, cwd: str) -> pathlib.Path:
-    base = pathlib.Path(cwd) if cwd else pathlib.Path.cwd()
-    m_git_c = GIT_C_FLAG_RE.search(command)
-    if m_git_c:
-        raw = m_git_c.group(1).strip("'\"")
-        p = pathlib.Path(raw).expanduser()
-        return p if p.is_absolute() else (base / p).resolve()
-    m_cd = CD_PREFIX_RE.search(command)
-    if m_cd:
-        raw = m_cd.group(1).strip("'\"")
-        p = pathlib.Path(raw).expanduser()
-        return p if p.is_absolute() else (base / p).resolve()
-    return base.resolve()
+def _split_shell_segments(command: str) -> list[str]:
+    """Split a shell command string into simple command segments, respecting quotes and escapes."""
+    segments: list[str] = []
+    cur: list[str] = []
+    in_single = False
+    in_double = False
+    i = 0
+    n = len(command)
+
+    while i < n:
+        ch = command[i]
+        if in_single:
+            cur.append(ch)
+            if ch == "'":
+                in_single = False
+            i += 1
+            continue
+        if in_double:
+            if ch == "\\" and i + 1 < n:
+                cur.append(ch)
+                cur.append(command[i + 1])
+                i += 2
+                continue
+            cur.append(ch)
+            if ch == '"':
+                in_double = False
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            cur.append(ch)
+            cur.append(command[i + 1])
+            i += 2
+            continue
+        if ch == "'":
+            in_single = True
+            cur.append(ch)
+            i += 1
+            continue
+        if ch == '"':
+            in_double = True
+            cur.append(ch)
+            i += 1
+            continue
+        if ch in (";", "\n"):
+            seg = "".join(cur).strip()
+            if seg:
+                segments.append(seg)
+            cur = []
+            i += 1
+            continue
+        if ch in ("&", "|"):
+            seg = "".join(cur).strip()
+            if seg:
+                segments.append(seg)
+            cur = []
+            if i + 1 < n and command[i + 1] == ch:
+                i += 2
+            else:
+                i += 1
+            continue
+        cur.append(ch)
+        i += 1
+
+    seg = "".join(cur).strip()
+    if seg:
+        segments.append(seg)
+    return segments
+
+
+def _tokenize_segment(segment: str) -> list[str]:
+    cleaned = segment.strip()
+    while cleaned.startswith("("):
+        cleaned = cleaned[1:].lstrip()
+    while cleaned.endswith(")") and cleaned.count(")") > cleaned.count("("):
+        cleaned = cleaned[:-1].rstrip()
+    try:
+        return shlex.split(cleaned)
+    except ValueError:
+        return cleaned.split()
+
+
+def _strip_wrappers(tokens: list[str]) -> list[str]:
+    idx = 0
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if ENV_ASSIGN_RE.match(tok):
+            idx += 1
+            continue
+        base = os.path.basename(tok)
+        if base in SHELL_WRAPPERS:
+            idx += 1
+            while idx < len(tokens) and (tokens[idx].startswith("-") or ENV_ASSIGN_RE.match(tokens[idx])):
+                if base == "sudo" and tokens[idx] in ("-u", "-g", "-C") and idx + 1 < len(tokens):
+                    idx += 2
+                elif base == "env" and tokens[idx] in ("-u", "-C", "-S") and idx + 1 < len(tokens):
+                    idx += 2
+                elif base == "nice" and tokens[idx] == "-n" and idx + 1 < len(tokens):
+                    idx += 2
+                else:
+                    idx += 1
+            continue
+        break
+    return tokens[idx:]
+
+
+def _resolve_rel_dir(base: pathlib.Path, raw_dir: str) -> pathlib.Path:
+    p = pathlib.Path(raw_dir).expanduser()
+    return p.resolve() if p.is_absolute() else (base / p).resolve()
+
+
+def _parse_git_segment(tokens: list[str], current_dir: pathlib.Path) -> tuple[str, pathlib.Path, list[str]]:
+    """Return (git_subcommand, effective_repo_dir, subcommand_args)."""
+    target_dir = current_dir
+    idx = 1
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok == "--":
+            idx += 1
+            break
+        if tok in GIT_GLOBAL_VALUE_FLAGS:
+            val = tokens[idx + 1] if idx + 1 < len(tokens) else ""
+            if tok == "-C" and val:
+                target_dir = _resolve_rel_dir(target_dir, val)
+            elif tok == "--work-tree" and val:
+                target_dir = _resolve_rel_dir(target_dir, val)
+            elif tok == "--git-dir" and val:
+                gdir = _resolve_rel_dir(target_dir, val)
+                target_dir = gdir.parent if gdir.name == ".git" else gdir
+            idx += 2
+            continue
+        if tok.startswith("-C") and len(tok) > 2:
+            target_dir = _resolve_rel_dir(target_dir, tok[2:])
+            idx += 1
+            continue
+        if tok.startswith("--work-tree="):
+            target_dir = _resolve_rel_dir(target_dir, tok.split("=", 1)[1])
+            idx += 1
+            continue
+        if tok.startswith("--git-dir="):
+            gdir = _resolve_rel_dir(target_dir, tok.split("=", 1)[1])
+            target_dir = gdir.parent if gdir.name == ".git" else gdir
+            idx += 1
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        return tok.lower(), target_dir, tokens[idx + 1 :]
+    return "", target_dir, []
+
+
+def _parse_gh_segment(tokens: list[str]) -> tuple[bool, bool, str, list[str]]:
+    """Inspect a `gh` command segment.
+
+    Returns (is_outbound, is_pr_create_or_edit, base_branch, file_args).
+    """
+    positionals: list[str] = []
+    file_args: list[str] = []
+    base_branch = ""
+    api_mutating = False
+
+    idx = 1
+    while idx < len(tokens):
+        tok = tokens[idx]
+        if tok == "--":
+            positionals.extend(tokens[idx + 1 :])
+            break
+        if tok in ("-R", "--repo", "--hostname"):
+            idx += 2
+            continue
+        if tok.startswith(("--repo=", "--hostname=")):
+            idx += 1
+            continue
+        if tok in ("--base", "-B") and idx + 1 < len(tokens):
+            base_branch = tokens[idx + 1]
+            idx += 2
+            continue
+        if tok.startswith("--base="):
+            base_branch = tok.split("=", 1)[1]
+            idx += 1
+            continue
+        if tok in ("-X", "--method") and idx + 1 < len(tokens):
+            if tokens[idx + 1].upper() in GH_MUTATING_METHODS:
+                api_mutating = True
+            idx += 2
+            continue
+        if tok.startswith("--method="):
+            if tok.split("=", 1)[1].upper() in GH_MUTATING_METHODS:
+                api_mutating = True
+            idx += 1
+            continue
+        if tok.startswith("-X") and len(tok) > 2:
+            if tok[2:].upper() in GH_MUTATING_METHODS:
+                api_mutating = True
+            idx += 1
+            continue
+        if tok in ("-f", "-F", "--field", "--raw-field") and idx + 1 < len(tokens):
+            api_mutating = True
+            val = tokens[idx + 1]
+            if tok in ("-F", "--field") and "=@" in val:
+                file_args.append(val.split("=@", 1)[1])
+            elif tok == "-F" and "=" not in val:
+                file_args.append(val)
+            idx += 2
+            continue
+        if tok.startswith(("-f", "-F")) and len(tok) > 2:
+            api_mutating = True
+            rest = tok[2:]
+            if tok.startswith("-F") and "=@" in rest:
+                file_args.append(rest.split("=@", 1)[1])
+            idx += 1
+            continue
+        if tok.startswith(("--field=", "--raw-field=")):
+            api_mutating = True
+            val = tok.split("=", 1)[1]
+            if tok.startswith("--field=") and "=@" in val:
+                file_args.append(val.split("=@", 1)[1])
+            idx += 1
+            continue
+        if tok in FILE_VALUE_FLAGS and idx + 1 < len(tokens):
+            if tok == "--input":
+                api_mutating = True
+            file_args.append(tokens[idx + 1])
+            idx += 2
+            continue
+        if any(tok.startswith(f"{flag}=") for flag in ("--body-file", "--notes-file", "--input", "--file")):
+            if tok.startswith("--input="):
+                api_mutating = True
+            file_args.append(tok.split("=", 1)[1])
+            idx += 1
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        positionals.append(tok)
+        idx += 1
+
+    if not positionals:
+        return False, False, base_branch, file_args
+
+    cmd = positionals[0].lower()
+    sub = positionals[1].lower() if len(positionals) > 1 else ""
+    if cmd == "api":
+        return api_mutating, False, base_branch, file_args
+    if cmd in GH_OUTBOUND_SUBCOMMANDS and sub in GH_OUTBOUND_SUBCOMMANDS[cmd]:
+        return True, (cmd == "pr" and sub in ("create", "edit")), base_branch, file_args
+    return False, False, base_branch, file_args
+
+
+def _extract_git_commit_files(sub_args: list[str]) -> tuple[bool, list[str]]:
+    """Return (include_all_tracked, message_files) from git commit arguments."""
+    include_all = False
+    files: list[str] = []
+    idx = 0
+    while idx < len(sub_args):
+        tok = sub_args[idx]
+        if tok == "--":
+            break
+        if tok in ("-a", "--all"):
+            include_all = True
+        elif tok.startswith("-") and not tok.startswith("--") and "a" in tok[1:]:
+            include_all = True
+        if tok in ("-F", "--file") and idx + 1 < len(sub_args):
+            files.append(sub_args[idx + 1])
+            idx += 2
+            continue
+        if tok.startswith("--file="):
+            files.append(tok.split("=", 1)[1])
+        elif tok.startswith("-F") and len(tok) > 2:
+            files.append(tok[2:])
+        idx += 1
+    return include_all, files
+
+
+def _extract_stdin_redirections(segment: str) -> list[str]:
+    paths: list[str] = []
+    for m in REDIRECT_IN_RE.finditer(segment):
+        target = m.group(1) or m.group(2) or m.group(3) or ""
+        if target and not target.startswith("<"):
+            paths.append(target)
+    return paths
 
 
 def _is_private_ha_config_root(repo_root: pathlib.Path | None) -> bool:
@@ -604,37 +927,97 @@ def _is_private_ha_config_root(repo_root: pathlib.Path | None) -> bool:
 
 
 def evaluate_shell_command(command: str, cwd: str = "") -> tuple[bool, list[Finding]]:
-    """Inspect a proposed shell command; returns (allowed, findings)."""
-    is_gh_outbound = bool(GH_OUTBOUND_RE.search(command))
-    is_git_commit = bool(GIT_COMMIT_RE.search(command))
-    is_git_push = bool(GIT_PUSH_RE.search(command))
+    """Inspect a proposed shell command segment-by-segment; returns (allowed, findings)."""
+    current_dir = pathlib.Path(cwd).resolve() if cwd else pathlib.Path.cwd().resolve()
+    segments = _split_shell_segments(command)
 
-    if not (is_gh_outbound or is_git_commit or is_git_push):
+    triggered_any = False
+    commit_targets: list[tuple[pathlib.Path, bool]] = []
+    outgoing_targets: list[tuple[pathlib.Path, str]] = []
+    referenced_files: list[tuple[pathlib.Path, str]] = []
+    denylist_roots: list[pathlib.Path] = []
+
+    for seg in segments:
+        tokens = _strip_wrappers(_tokenize_segment(seg))
+        if not tokens:
+            continue
+        prog = os.path.basename(tokens[0])
+
+        if prog == "cd":
+            if len(tokens) == 1:
+                current_dir = pathlib.Path.home().resolve()
+            elif tokens[1] != "-":
+                current_dir = _resolve_rel_dir(current_dir, tokens[1])
+            continue
+
+        if prog == "git":
+            subcmd, seg_dir, sub_args = _parse_git_segment(tokens, current_dir)
+            if subcmd not in ("commit", "push"):
+                continue
+            repo_root = _git_toplevel(seg_dir)
+            # Allow private local Home Assistant config git commits/pushes (ha-git-guard guards secrets there);
+            # evaluate per segment so compound commands cannot bypass public repo checks.
+            if _is_private_ha_config_root(repo_root):
+                continue
+            triggered_any = True
+            if repo_root is not None:
+                denylist_roots.append(repo_root)
+            if subcmd == "commit":
+                include_all, msg_files = _extract_git_commit_files(sub_args)
+                for f in msg_files:
+                    referenced_files.append((seg_dir, f))
+                if "-" in msg_files:
+                    for redir in _extract_stdin_redirections(seg):
+                        referenced_files.append((seg_dir, redir))
+                if repo_root is not None:
+                    commit_targets.append((repo_root, include_all))
+            elif subcmd == "push" and repo_root is not None:
+                outgoing_targets.append((repo_root, ""))
+            continue
+
+        if prog == "gh":
+            is_outbound, is_pr_create_or_edit, base_branch, file_args = _parse_gh_segment(tokens)
+            if not is_outbound:
+                continue
+            # NEVER exempt gh outbound commands even when cwd is /homeassistant!
+            triggered_any = True
+            repo_root = _git_toplevel(current_dir)
+            if repo_root is not None:
+                denylist_roots.append(repo_root)
+            for f in file_args:
+                referenced_files.append((current_dir, f))
+            if "-" in file_args:
+                for redir in _extract_stdin_redirections(seg):
+                    referenced_files.append((current_dir, redir))
+            if is_pr_create_or_edit and repo_root is not None:
+                outgoing_targets.append((repo_root, base_branch))
+
+    if not triggered_any:
         return True, []
 
-    target_dir = _resolve_command_dir(command, cwd)
-    repo_root = _git_toplevel(target_dir)
-
-    # Allow private local Home Assistant config git commits/pushes (ha-git-guard guards secrets there);
-    # NEVER skip gh pr / gh issue / gh release / gh gist / gh api outbound commands!
-    if not is_gh_outbound and _is_private_ha_config_root(repo_root):
-        return True, []
-
-    dyn = load_user_denylist(repo_root)
+    # Build combined dynamic rules across all triggered repos + live HA instance
+    dyn: list[DynamicRule] = []
+    seen_roots: set[pathlib.Path] = set()
+    if denylist_roots:
+        for r in denylist_roots:
+            if r not in seen_roots:
+                seen_roots.add(r)
+                dyn.extend(load_user_denylist(r))
+    else:
+        dyn.extend(load_user_denylist(None))
     dyn.extend(load_live_ha_instance_rules())
 
     findings: list[Finding] = []
-    # 1. Scan the command string itself (commit -m, gh pr --title/--body, heredocs)
+    # 1. Scan full command string (covers commit -m, gh --title/--body, heredocs, and shell vars)
     findings.extend(scan_text(command, source="command", dynamic_rules=dyn))
 
-    # 2. Scan any referenced body/message files (--body-file, -F, --input)
-    for m in FILE_ARG_RE.finditer(command):
-        raw_arg = m.group(1).strip("'\"")
-        if raw_arg == "-":
+    # 2. Scan any referenced body/message/input files and stdin redirections
+    for base_dir, raw_arg in referenced_files:
+        if not raw_arg or raw_arg == "-":
             continue
         fpath = pathlib.Path(raw_arg).expanduser()
         if not fpath.is_absolute():
-            fpath = target_dir / fpath
+            fpath = base_dir / fpath
         if fpath.is_file():
             try:
                 content = fpath.read_text(encoding="utf-8", errors="replace")
@@ -642,19 +1025,12 @@ def evaluate_shell_command(command: str, cwd: str = "") -> tuple[bool, list[Find
             except OSError:
                 pass
 
-    # 3. Scan staged changes on git commit
-    if is_git_commit and repo_root is not None:
-        try:
-            tokens = shlex.split(command)
-        except ValueError:
-            tokens = command.split()
-        include_all = any(tok in ("-a", "--all") or (tok.startswith("-") and not tok.startswith("--") and "a" in tok and "m" in tok) for tok in tokens)
+    # 3. Scan staged changes for each non-exempt git commit target
+    for repo_root, include_all in commit_targets:
         findings.extend(scan_staged(repo_root, include_all_tracked=include_all, include_live_ha=True))
 
-    # 4. Scan outgoing commits & diff on git push or gh pr create/edit
-    if (is_git_push or (is_gh_outbound and re.search(r"\bgh\s+pr\s+(?:create|edit)\b", command))) and repo_root is not None:
-        m_base = BASE_BRANCH_RE.search(command)
-        base_ref = m_base.group(1).strip("'\"") if m_base else ""
+    # 4. Scan outgoing commits & patches for each non-exempt git push / gh pr create|edit target
+    for repo_root, base_ref in outgoing_targets:
         findings.extend(scan_outgoing_branch(repo_root, base_ref=base_ref, include_live_ha=True))
 
     # Deduplicate findings while preserving order
@@ -693,7 +1069,7 @@ def _run_agy_pre_tool_use() -> int:
             return 0
 
         command = str(args.get("CommandLine") or args.get("command") or "")
-        cwd = str(args.get("Cwd") or payload.get("cwd") or "")
+        cwd = str(args.get("Cwd") or args.get("cwd") or payload.get("cwd") or "")
         allowed, findings = evaluate_shell_command(command, cwd)
         if allowed:
             print(json.dumps({"decision": "allow"}))
@@ -736,6 +1112,11 @@ def main(argv: list[str] | None = None) -> int:
     group.add_argument("--agy-pre-tool-use", action="store_true", help="Run as an Antigravity PreToolUse hook (stdin JSON)")
     group.add_argument("--pi-tool-call", action="store_true", help="Run as a Pi tool_call hook adapter (stdin JSON)")
     parser.add_argument("--source", default="text", help="Source label used with --text")
+    parser.add_argument(
+        "--include-live-ha",
+        action="store_true",
+        help="Also load live Home Assistant instance identifiers from /homeassistant/.storage",
+    )
     args = parser.parse_args(argv)
 
     if args.agy_pre_tool_use:
@@ -744,11 +1125,13 @@ def main(argv: list[str] | None = None) -> int:
         return _run_pi_tool_call()
 
     if args.repo is not None:
-        findings = scan_repo(pathlib.Path(args.repo))
+        findings = scan_repo(pathlib.Path(args.repo), include_live_ha=args.include_live_ha)
     elif args.staged is not None:
         findings = scan_staged(pathlib.Path(args.staged))
     else:
         dyn = load_user_denylist(pathlib.Path.cwd())
+        if args.include_live_ha:
+            dyn.extend(load_live_ha_instance_rules())
         findings = scan_text(args.text or "", source=args.source, dynamic_rules=dyn)
 
     if findings:

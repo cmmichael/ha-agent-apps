@@ -1,7 +1,53 @@
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 
 const TRIGGER_RE = /\b(?:git|gh)\b/;
+const TIMEOUT_MS = 15_000;
+
+function runHygieneCheck(
+  inputJson: string,
+): Promise<{ status: number | null; stdout: string; stderr: string; error?: string }> {
+  return new Promise((resolve) => {
+    const child = spawn("/usr/local/bin/ha-public-hygiene", ["--pi-tool-call"], {
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    let stdout = "";
+    let stderr = "";
+    let settled = false;
+
+    const finish = (res: { status: number | null; stdout: string; stderr: string; error?: string }) => {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      resolve(res);
+    };
+
+    const timer = setTimeout(() => {
+      child.kill("SIGKILL");
+      finish({ status: null, stdout, stderr, error: `timed out after ${TIMEOUT_MS}ms` });
+    }, TIMEOUT_MS);
+
+    child.stdout.setEncoding("utf-8");
+    child.stderr.setEncoding("utf-8");
+    child.stdout.on("data", (chunk: string) => {
+      stdout += chunk;
+    });
+    child.stderr.on("data", (chunk: string) => {
+      stderr += chunk;
+    });
+    child.on("error", (err) => {
+      finish({ status: null, stdout, stderr, error: err.message });
+    });
+    child.on("close", (code) => {
+      finish({ status: code, stdout, stderr });
+    });
+
+    child.stdin.on("error", () => {});
+    child.stdin.end(inputJson);
+  });
+}
 
 export default function publicHygieneExtension(pi: ExtensionAPI) {
   pi.on("tool_call", async (event, ctx) => {
@@ -15,14 +61,10 @@ export default function publicHygieneExtension(pi: ExtensionAPI) {
       return undefined;
     }
 
-    const result = spawnSync("/usr/local/bin/ha-public-hygiene", ["--pi-tool-call"], {
-      input: JSON.stringify({ command, cwd: ctx.cwd }),
-      encoding: "utf-8",
-      timeout: 15_000,
-    });
+    const result = await runHygieneCheck(JSON.stringify({ command, cwd: ctx.cwd }));
 
     if (result.error || result.status !== 0) {
-      const detail = result.error?.message || result.stderr?.trim() || `exit code ${result.status}`;
+      const detail = result.error || result.stderr.trim() || `exit code ${result.status}`;
       return {
         block: true,
         reason: `Public hygiene guard failed closed: ${detail}`,

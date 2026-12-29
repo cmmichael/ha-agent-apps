@@ -62,6 +62,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         python3-yaml \
         ripgrep \
         sqlite3 \
+        tini \
         tmux \
         vim \
         xz-utils \
@@ -161,7 +162,9 @@ RUN chmod 0755 \
     && printf '%s\n' "${BUILD_VERSION}" > /etc/home-agent-version
 
 ENV PATH="/usr/local/bin:/data/state/npm-global/bin:${PATH}" \
-    npm_config_cache="/data/npm-cache"
+    npm_config_cache="/data/npm-cache" \
+    npm_config_prefix="/data/state/npm-global" \
+    AGY_CLI_DISABLE_AUTO_UPDATE="1"
 
 WORKDIR /homeassistant
 
@@ -170,5 +173,5 @@ EXPOSE 8099
 HEALTHCHECK --interval=30s --timeout=10s --start-period=180s --retries=3 \
     CMD curl -sf http://127.0.0.1:8099/healthz || exit 1
 
-ENTRYPOINT []
+ENTRYPOINT ["/usr/bin/tini", "--"]
 CMD ["/usr/local/bin/home-agent-init"]

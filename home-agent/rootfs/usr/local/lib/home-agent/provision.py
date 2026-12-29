@@ -17,7 +17,9 @@ from config import (
     VALID_AGY_PERMISSION_PRESETS,
     AppOptions,
     read_json_safe,
+    validate_npm_package_spec,
     write_json_atomic,
+    write_text_atomic,
 )
 
 LOG = logging.getLogger("home-agent.provision")
@@ -88,6 +90,25 @@ def run_step(name: str, fn: Callable[[], None]) -> bool:
         return False
 
 
+def _migrate_dir_contents(src_dir: pathlib.Path, dst_dir: pathlib.Path) -> None:
+    """Copy non-conflicting files from an existing real directory into persistent storage before symlinking."""
+    for child in src_dir.iterdir():
+        dest = dst_dir / child.name
+        if dest.exists() or dest.is_symlink():
+            if child.is_dir() and not child.is_symlink() and dest.is_dir() and not dest.is_symlink():
+                _migrate_dir_contents(child, dest)
+            continue
+        try:
+            if child.is_symlink():
+                dest.symlink_to(os.readlink(child))
+            elif child.is_dir():
+                shutil.copytree(child, dest, symlinks=True)
+            else:
+                shutil.copy2(child, dest)
+        except OSError as exc:
+            LOG.warning("Could not migrate %s -> %s: %s", child, dest, exc)
+
+
 def _ensure_symlink(link_path: pathlib.Path, target_path: pathlib.Path) -> None:
     target_path.mkdir(parents=True, exist_ok=True)
     link_path.parent.mkdir(parents=True, exist_ok=True)
@@ -97,6 +118,7 @@ def _ensure_symlink(link_path: pathlib.Path, target_path: pathlib.Path) -> None:
         link_path.unlink()
     elif link_path.exists():
         if link_path.is_dir():
+            _migrate_dir_contents(link_path, target_path)
             shutil.rmtree(link_path)
         else:
             link_path.unlink()
@@ -107,6 +129,8 @@ def setup_persistent_links(paths: RuntimePaths) -> None:
     """Bind all agent credentials and state to persistent /data/state storage."""
     paths.run_dir.mkdir(parents=True, exist_ok=True)
     os.chmod(paths.run_dir, 0o700)
+    paths.state_dir.mkdir(parents=True, exist_ok=True)
+    os.chmod(paths.state_dir, 0o700)
     paths.npm_global_dir.mkdir(parents=True, exist_ok=True)
 
     _ensure_symlink(paths.home_dir / ".gemini", paths.gemini_state)
@@ -116,6 +140,18 @@ def setup_persistent_links(paths: RuntimePaths) -> None:
     _ensure_symlink(paths.home_dir / ".config" / "pi-web", paths.pi_web_config_dir)
     _ensure_symlink(paths.home_dir / ".config" / "gh", paths.gh_state)
     _ensure_symlink(paths.home_dir / ".config" / "git", paths.git_state)
+
+    for private_dir in (
+        paths.gemini_state,
+        paths.pi_state,
+        paths.pi_web_config_dir,
+        paths.gh_state,
+        paths.git_state,
+    ):
+        try:
+            os.chmod(private_dir, 0o700)
+        except OSError:
+            pass
 
 
 def sync_agent_instructions(options: AppOptions, paths: RuntimePaths) -> None:
@@ -130,22 +166,20 @@ def sync_agent_instructions(options: AppOptions, paths: RuntimePaths) -> None:
 
     user_file = ha_meta_dir / "AGENTS.user.md"
     if not user_file.exists():
-        user_file.write_text(DEFAULT_AGENTS_USER_CONTENT, encoding="utf-8")
+        write_text_atomic(user_file, DEFAULT_AGENTS_USER_CONTENT, mode=0o644)
 
     user_body = user_file.read_text(encoding="utf-8").strip()
     combined = f"{template_body.rstrip()}\n\n---\n\n{user_body}\n"
 
     generated = ha_meta_dir / "AGENTS.md"
-    generated.write_text(combined, encoding="utf-8")
+    write_text_atomic(generated, combined, mode=0o644)
 
     # Wire user-level instruction files for both Antigravity CLI and Pi Coding Agent
     agy_gemini_md = paths.gemini_state / "GEMINI.md"
-    agy_gemini_md.parent.mkdir(parents=True, exist_ok=True)
-    agy_gemini_md.write_text(combined, encoding="utf-8")
+    write_text_atomic(agy_gemini_md, combined, mode=0o644)
 
     pi_agents_md = paths.pi_state / "agent" / "AGENTS.md"
-    pi_agents_md.parent.mkdir(parents=True, exist_ok=True)
-    pi_agents_md.write_text(combined, encoding="utf-8")
+    write_text_atomic(pi_agents_md, combined, mode=0o644)
 
 
 def sync_bundled_skills(paths: RuntimePaths) -> None:
@@ -165,7 +199,12 @@ def sync_bundled_skills(paths: RuntimePaths) -> None:
         for dst_root in target_roots:
             dst_dir = dst_root / skill_dir.name
             dst_dir.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(skill_dir, dst_dir, dirs_exist_ok=True)
+            # Cleanly replace bundled skill dir so obsolete files from previous versions never linger
+            if dst_dir.is_symlink():
+                dst_dir.unlink()
+            elif dst_dir.exists():
+                shutil.rmtree(dst_dir)
+            shutil.copytree(skill_dir, dst_dir)
 
 
 def resolve_agy_permission_preset(paths: RuntimePaths) -> str:
@@ -325,8 +364,7 @@ def configure_pi_and_web(options: AppOptions, paths: RuntimePaths) -> None:
         ext_dst_dir.mkdir(parents=True, exist_ok=True)
         for ext_src in sorted(ext_src_dir.glob("*.ts")):
             ext_dst = ext_dst_dir / ext_src.name
-            shutil.copyfile(ext_src, ext_dst)
-            os.chmod(ext_dst, 0o644)
+            write_text_atomic(ext_dst, ext_src.read_text(encoding="utf-8"), mode=0o644)
 
     pi_web_cfg_path = paths.pi_web_config_dir / "config.json"
     pi_web_cfg = read_json_safe(pi_web_cfg_path, default={})
@@ -350,11 +388,12 @@ def configure_pi_and_web(options: AppOptions, paths: RuntimePaths) -> None:
         "/media",
         "/addon_configs",
     ]
-    existing_paths = (
+    raw_existing = (
         pi_web_cfg.get("pathAccess", {}).get("allowedPaths", [])
         if isinstance(pi_web_cfg.get("pathAccess"), dict)
         else []
     )
+    existing_paths = [p.strip() for p in raw_existing if isinstance(p, str) and p.strip()] if isinstance(raw_existing, list) else []
     merged_paths = list(dict.fromkeys([*allowed_paths, *existing_paths]))
     pi_web_cfg["pathAccess"] = {"allowedPaths": merged_paths}
     pi_web_cfg.setdefault("spawnSessions", True)
@@ -364,7 +403,7 @@ def configure_pi_and_web(options: AppOptions, paths: RuntimePaths) -> None:
 
 
 def write_runtime_env(options: AppOptions, paths: RuntimePaths) -> None:
-    """Write shell environment exports (keeping secrets in a 0600 file under /run)."""
+    """Write shell environment exports atomically (keeping secrets in a 0600 file under /run)."""
     shell_env = paths.run_dir / "shell.env"
     lines = [
         f"export HOME_AGENT_WORKDIR={shlex.quote(options.working_directory)}",
@@ -374,30 +413,38 @@ def write_runtime_env(options: AppOptions, paths: RuntimePaths) -> None:
         f"export PI_WEB_CONFIG={shlex.quote(str(paths.pi_web_config_dir / 'config.json'))}",
         f"export GIT_CONFIG_GLOBAL={shlex.quote(str(paths.git_state / 'config'))}",
         f"export npm_config_prefix={shlex.quote(str(paths.npm_global_dir))}",
+        "export AGY_CLI_DISABLE_AUTO_UPDATE='1'",
         f"export HOME_AGENT_BROWSER_CDP_HOST={shlex.quote(options.browser_cdp_host)}",
         f"export HOME_AGENT_BROWSER_ALLOWED_HOSTS={shlex.quote(','.join(options.browser_allowed_hosts))}",
         f"export HOME_AGENT_BROWSER_ALLOW_EXTERNAL={shlex.quote('1' if options.browser_allow_external else '0')}",
         f"export HOME_AGENT_BROWSER_MAX_TABS={shlex.quote(str(options.browser_max_tabs))}",
     ]
-    shell_env.write_text("\n".join(lines) + "\n", encoding="utf-8")
-    os.chmod(shell_env, 0o644)
+    write_text_atomic(shell_env, "\n".join(lines) + "\n", mode=0o644)
 
     secrets_env = paths.run_dir / "secrets.env"
-    secret_lines: list[str] = []
     if options.gemini_api_key:
-        secret_lines.append(f"export GEMINI_API_KEY={shlex.quote(options.gemini_api_key)}")
-    secrets_env.write_text("\n".join(secret_lines) + ("\n" if secret_lines else ""), encoding="utf-8")
-    os.chmod(secrets_env, 0o600)
+        secret_content = f"export GEMINI_API_KEY={shlex.quote(options.gemini_api_key)}\n"
+    else:
+        secret_content = "unset GEMINI_API_KEY\n"
+    write_text_atomic(secrets_env, secret_content, mode=0o600)
 
 
 def install_extra_npm_packages(options: AppOptions, paths: RuntimePaths) -> None:
     """Install user-requested npm packages into persistent /data/state/npm-global."""
     if not options.extra_npm_packages:
         return
+    valid_pkgs: list[str] = []
+    for pkg in options.extra_npm_packages:
+        if validate_npm_package_spec(pkg):
+            valid_pkgs.append(pkg)
+        else:
+            LOG.warning("Skipping invalid extra npm package spec: %r", pkg)
+    if not valid_pkgs:
+        return
     env = os.environ.copy()
     env["npm_config_prefix"] = str(paths.npm_global_dir)
-    cmd = ["npm", "install", "-g", "--no-fund", "--no-audit", *options.extra_npm_packages]
-    LOG.info("Installing extra npm packages: %s", ", ".join(options.extra_npm_packages))
+    cmd = ["npm", "install", "-g", "--no-fund", "--no-audit", "--", *valid_pkgs]
+    LOG.info("Installing extra npm packages: %s", ", ".join(valid_pkgs))
     result = subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=300, check=False)
     if result.returncode != 0:
         LOG.warning("Extra npm package install returned %d: %s", result.returncode, result.stderr.strip()[:400])
@@ -408,6 +455,8 @@ def render_nginx_config(options: AppOptions, paths: RuntimePaths) -> pathlib.Pat
     ui_root = paths.share_dir / "ui"
     nginx_conf_path = paths.run_dir / "nginx.conf"
 
+    # Always serve the Home Agent switcher shell at `/` so Settings, Logs, and Antigravity
+    # remain reachable; the frontend activates `options.default_ui` inside the tab bar.
     root_block = f"""
         location = / {{
             root {ui_root};
@@ -415,18 +464,6 @@ def render_nginx_config(options: AppOptions, paths: RuntimePaths) -> pathlib.Pat
             add_header Cache-Control "no-store";
         }}
     """
-    if options.default_ui == "pi_web" and options.enable_pi_web:
-        root_block = """
-        location = / {
-            return 302 pi/;
-        }
-        """
-    elif options.default_ui == "terminal":
-        root_block = """
-        location = / {
-            return 302 terminal/;
-        }
-        """
 
     pi_web_block = ""
     if options.enable_pi_web:
@@ -454,7 +491,7 @@ def render_nginx_config(options: AppOptions, paths: RuntimePaths) -> pathlib.Pat
         pi_web_block = """
         location ^~ /pi {
             default_type application/json;
-            return 503 '{"error":"PI WEB is disabled in Home Agent configuration"}';
+            return 503 '{"error":"PI WEB is disabled in Home Agent settings"}';
         }
         """
 
@@ -479,7 +516,7 @@ def render_nginx_config(options: AppOptions, paths: RuntimePaths) -> pathlib.Pat
         agy_hub_block = """
         location ^~ /agy-hub {
             default_type application/json;
-            return 503 '{"error":"Antigravity Local Hub is disabled in Home Agent configuration"}';
+            return 503 '{"error":"Antigravity Local Hub is disabled in Home Agent settings"}';
         }
         """
 
@@ -530,10 +567,32 @@ http {{
             add_header Cache-Control "no-store";
         }}
 
+        location = /api/logs {{
+            proxy_pass http://127.0.0.1:8098/api/logs;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            add_header Cache-Control "no-store";
+        }}
+
         location ^~ /api/agy/ {{
             proxy_pass http://127.0.0.1:8098/api/agy/;
             proxy_http_version 1.1;
             proxy_set_header Host $http_host;
+            add_header Cache-Control "no-store";
+        }}
+
+        location ^~ /api/services/ {{
+            proxy_pass http://127.0.0.1:8098/api/services/;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            add_header Cache-Control "no-store";
+        }}
+
+        location ^~ /api/browser/ {{
+            proxy_pass http://127.0.0.1:8098/api/browser/;
+            proxy_http_version 1.1;
+            proxy_set_header Host $http_host;
+            proxy_read_timeout 150s;
             add_header Cache-Control "no-store";
         }}
 
@@ -548,6 +607,7 @@ http {{
             proxy_pass http://127.0.0.1:8098/api/reset;
             proxy_http_version 1.1;
             proxy_set_header Host $http_host;
+            proxy_read_timeout 120s;
             add_header Cache-Control "no-store";
         }}
 
@@ -589,11 +649,16 @@ http {{
     }}
 }}
 """
-    nginx_conf_path.write_text(config_text, encoding="utf-8")
+    write_text_atomic(nginx_conf_path, config_text, mode=0o644)
     return nginx_conf_path
 
 
-def provision_all(options: AppOptions, paths: RuntimePaths = RuntimePaths()) -> pathlib.Path:
+def provision_all(
+    options: AppOptions,
+    paths: RuntimePaths = RuntimePaths(),
+    *,
+    skip_extra_npm: bool = False,
+) -> pathlib.Path:
     """Run all boot provisioning steps safely, returning the nginx config path."""
     run_step("persistent state links", lambda: setup_persistent_links(paths))
     run_step("agent instructions", lambda: sync_agent_instructions(options, paths))
@@ -601,7 +666,8 @@ def provision_all(options: AppOptions, paths: RuntimePaths = RuntimePaths()) -> 
     run_step("antigravity config", lambda: configure_antigravity(options, paths))
     run_step("pi & pi-web config", lambda: configure_pi_and_web(options, paths))
     run_step("runtime environment", lambda: write_runtime_env(options, paths))
-    run_step("extra npm packages", lambda: install_extra_npm_packages(options, paths))
+    if not skip_extra_npm:
+        run_step("extra npm packages", lambda: install_extra_npm_packages(options, paths))
     nginx_conf = paths.run_dir / "nginx.conf"
     run_step("nginx ingress config", lambda: render_nginx_config(options, paths))
     return nginx_conf

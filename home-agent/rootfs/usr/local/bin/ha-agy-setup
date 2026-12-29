@@ -12,6 +12,11 @@ if [[ -f /run/home-agent/secrets.env ]]; then
     source /run/home-agent/secrets.env
 fi
 
+FORCE_LOGIN=0
+if [[ "${1:-}" == "--force" ]]; then
+    FORCE_LOGIN=1
+fi
+
 WORKDIR="${HOME_AGENT_WORKDIR:-/homeassistant}"
 cd "$WORKDIR" 2>/dev/null || cd /homeassistant 2>/dev/null || true
 
@@ -19,27 +24,33 @@ printf '\033[1;36m=== Home Agent: Antigravity One-Click Setup ===\033[0m\n\n'
 
 if ! command -v agy >/dev/null 2>&1; then
     printf '\033[1;31mError:\033[0m agy CLI is not available in PATH.\n'
+    tmux rename-window shell 2>/dev/null || true
     exec bash --login
 fi
 
-if agy login --status >/dev/null 2>&1; then
+if [[ "$FORCE_LOGIN" == "0" ]] && timeout 5s agy login --status >/dev/null 2>&1; then
     printf '\033[1;32m✓ Already signed in to Google Antigravity.\033[0m\n'
 else
     printf 'Starting headless Google sign-in (\033[1magy login --no-browser\033[0m)...\n'
     printf 'Open the link below in your browser, sign in, and paste the code here:\n\n'
     if ! agy login --no-browser; then
         printf '\n\033[1;33mSign-in did not complete.\033[0m Run \033[1mha-agy-setup\033[0m to retry.\n\n'
+        tmux rename-window shell 2>/dev/null || true
         exec bash --login
     fi
 fi
 
 printf '\n\033[1;32m✓ Google sign-in verified!\033[0m Starting Antigravity Remote Control in the background...\n'
-curl -sf -X POST "http://127.0.0.1:8098/api/agy/remote-control" \
+if ! curl -sf --max-time 20 -X POST "http://127.0.0.1:8098/api/agy/remote-control" \
     -H "Content-Type: application/json" \
-    -d '{"enabled":true}' >/dev/null 2>&1 || true
+    -d '{"enabled":true}' >/dev/null 2>&1; then
+    printf '\033[1;33mNote:\033[0m Could not notify supervisor immediately; Remote Control will start on the next status check.\n'
+fi
 
 printf 'You can now close/hide this terminal — Remote Control stays running in the background.\n'
 printf 'Connect from \033[1;36mhttps://antigravity.google.com\033[0m or \033[1;36mAntigravity Mobile\033[0m.\n\n'
 
+# Rename window away from agy-setup so future Terminal opens attach normally
+tmux rename-window shell 2>/dev/null || true
 # Keep the sticky tmux session usable as a normal shell in the background
 exec bash --login

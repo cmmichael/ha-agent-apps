@@ -334,7 +334,7 @@ class TestBrowserSupport(unittest.TestCase):
 
                 with self.assertRaises(urllib.error.HTTPError) as ctx:
                     urllib.request.urlopen(f"http://127.0.0.1:{srv.port}/../outside.txt")
-                self.assertIn(ctx.exception.code, (403, 404))
+                self.assertIn(ctx.exception.code, (400, 403, 404))
 
     def test_authenticated_ha_relay_injects_token_server_side_and_never_leaks(self) -> None:
         secret_tok = "supervisor-relay-unit-test-secret-998877"
@@ -599,6 +599,68 @@ class TestBrowserSupport(unittest.TestCase):
         origins = policy.to_playwright_allowed_origins()
         self.assertIn("http://homeassistant.local:*", origins)
         self.assertIn("https://docs.example.com:*", origins)
+
+        # Loopback CDP ports (9222/9223) must remain blocked even when allow_external=True
+        permissive = UrlPolicy.create(allow_external=True, cdp_host="playwright-browser", cdp_port=9222)
+        for blocked_url in (
+            "http://127.0.0.1:9222/json/version",
+            "http://localhost:9223/json/list",
+            "ws://playwright-browser:9222/devtools/browser/abc",
+        ):
+            with self.assertRaises(NavigationBlockedError, msg=f"Should block CDP target {blocked_url}"):
+                permissive.assert_allowed(blocked_url)
+
+    def test_relay_blocks_supervisor_traversal_and_cross_origin(self) -> None:
+        secret_tok = "traversal-relay-unit-secret-778899"
+        with _MockHACore(secret_tok) as ha_core:
+            with BrowserRelayServer(
+                allowed_client_ips={"127.0.0.1"},
+                ha_relay=True,
+                ha_read_only=False,
+                ha_upstream=f"http://127.0.0.1:{ha_core.port}/core",
+                ha_token=secret_tok,
+                bind_host="127.0.0.1",
+            ) as relay:
+                for bad_path in (
+                    "/api/hassio/info",
+                    "/api/supervisor/info",
+                    "/api/%2e%2e/hassio/info",
+                    "//api/hassio/info",
+                ):
+                    with self.assertRaises(urllib.error.HTTPError, msg=f"Should block {bad_path}") as ctx:
+                        urllib.request.urlopen(f"http://127.0.0.1:{relay.port}{bad_path}")
+                    self.assertIn(ctx.exception.code, (400, 403))
+
+                # Cross-origin Origin header must be rejected with 403
+                csrf_req = urllib.request.Request(
+                    f"http://127.0.0.1:{relay.port}/api/states/sensor.test",
+                    headers={"Origin": "https://evil.example.org"},
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(csrf_req)
+                self.assertEqual(ctx.exception.code, 403)
+
+    def test_playwright_browser_init_hardening(self) -> None:
+        import importlib.machinery
+        import importlib.util
+
+        init_path = pathlib.Path(__file__).resolve().parents[2] / "playwright-browser/rootfs/usr/local/bin/playwright-browser-init"
+        loader = importlib.machinery.SourceFileLoader("pw_browser_init_mod", str(init_path))
+        spec = importlib.util.spec_from_loader("pw_browser_init_mod", loader)
+        assert spec is not None
+        mod = importlib.util.module_from_spec(spec)
+        loader.exec_module(mod)
+
+        args_full = mod.build_chromium_args("/usr/bin/chrome", "/tmp/profile", {"enable_webgl": True, "extra_chromium_args": []})
+        self.assertNotIn("--remote-allow-origins=*", args_full)
+        self.assertIn("--headless=new", args_full)
+        self.assertIn("--disable-gpu-sandbox", args_full)
+
+        args_shell = mod.build_chromium_args(
+            "/opt/chrome-headless-shell/headless_shell", "/tmp/profile", {"enable_webgl": True, "extra_chromium_args": []}
+        )
+        self.assertNotIn("--headless=new", args_shell)
+        self.assertNotIn("--remote-allow-origins=*", args_shell)
 
 
 if __name__ == "__main__":

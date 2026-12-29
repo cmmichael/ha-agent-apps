@@ -504,6 +504,7 @@ class TestSupervisor(unittest.TestCase):
                 svc.state.return_value = "running"
                 svc.stop.side_effect = lambda **_kw: events.append(f"stop:{name}")
                 svc.start.side_effect = lambda: events.append(f"start:{name}")
+                svc.reset_and_start.side_effect = lambda: events.append(f"start:{name}")
                 svc.tick.side_effect = lambda _now: events.append(f"tick:{name}")
                 return svc
 
@@ -524,9 +525,11 @@ class TestSupervisor(unittest.TestCase):
 
             signed_out_auth = {"signed_in": False, "account": "", "auth_method": ""}
             ok_proc = subprocess.CompletedProcess(args=["agy"], returncode=0, stdout="", stderr="")
-            with mock.patch.object(sup, "_clear_dir_contents", side_effect=tracked_clear), mock.patch(
-                "supervisor.subprocess.run", return_value=ok_proc
-            ), mock.patch("supervisor.probe_agy_auth", return_value=signed_out_auth):
+            with mock.patch.object(sup, "_clear_dir_contents", side_effect=tracked_clear), mock.patch.object(
+                sup, "_wait_for_sessiond_ready", return_value=True
+            ), mock.patch("supervisor.subprocess.run", return_value=ok_proc), mock.patch(
+                "supervisor.probe_agy_auth", return_value=signed_out_auth
+            ):
                 res = sup.reset_onboarding(full_purge=True)
 
             self.assertTrue(res["ok"])
@@ -782,6 +785,163 @@ class TestSupervisor(unittest.TestCase):
             self.assertFalse(res3["settings"]["gemini_api_key_set"])
             self.assertEqual(res3["status"]["custom_hostname"], "")
             self.assertEqual(res3["status"]["hostname"], res3["status"]["default_hostname"])
+
+    def test_new_http_endpoints_validation_and_cooldown_recovery(self) -> None:
+        import json
+        import time
+        import urllib.error
+        import urllib.request
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base = pathlib.Path(tmp)
+            workdir = base / "homeassistant"
+            workdir.mkdir()
+            paths = RuntimePaths(
+                home_dir=base / "root",
+                data_dir=base / "data",
+                run_dir=base / "run",
+                share_dir=ROOTFS / "usr/local/share/home-agent",
+            )
+            paths.state_dir.mkdir(parents=True, exist_ok=True)
+            paths.run_dir.mkdir(parents=True, exist_ok=True)
+
+            secret_key = "AIza" + "Sy" + "1" * 33
+            sup = HomeAgentSupervisor(
+                AppOptions(working_directory=str(workdir), gemini_api_key=secret_key),
+                paths,
+                paths.run_dir / "nginx.conf",
+            )
+            # Attach a ManagedProcess with a cooldown-ready failure state and real log capture
+            proc = ManagedProcess(
+                name="ttyd",
+                cmd=[
+                    sys.executable,
+                    "-c",
+                    f"import time; print('Started with key {secret_key} and #t=secret99', flush=True); time.sleep(30)",
+                ],
+                env={},
+                cwd=str(workdir),
+                cooldown_s=0.05,
+                capture_logs=True,
+            )
+            proc.tripped = True
+            proc.tripped_at = time.monotonic() - 1.0
+            sup.services = [proc]
+            sup.ttyd_proc = proc
+
+            sup._start_status_api(port=0)
+            srv = sup._http_server
+            assert srv is not None
+            port = int(srv.server_address[1])
+            try:
+                # 1. POST /api/services/restart on unknown service -> 400; on ttyd -> 200 & clears tripped
+                bad_svc = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/services/restart",
+                    data=json.dumps({"service": "bogus"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(bad_svc)
+                self.assertEqual(ctx.exception.code, 400)
+
+                ok_svc = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/services/restart",
+                    data=json.dumps({"service": "ttyd"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(ok_svc) as resp:
+                    self.assertEqual(resp.status, 200)
+                    res_data = json.loads(resp.read().decode("utf-8"))
+                self.assertTrue(res_data["ok"])
+                self.assertTrue(proc.running)
+
+                # Wait briefly for stdout capture thread to record and redact the emitted line
+                captured = ""
+                for _ in range(30):
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/logs?service=ttyd&lines=20") as resp:
+                        self.assertEqual(resp.status, 200)
+                        data = json.loads(resp.read().decode("utf-8"))
+                    captured = "\n".join(data["lines"])
+                    if "Started with key" in captured:
+                        break
+                    time.sleep(0.05)
+
+                self.assertEqual(data["service"], "ttyd")
+                self.assertIn("ttyd", data["available"])
+                self.assertIn("Started with key", captured)
+                self.assertNotIn(secret_key, captured)
+                self.assertIn("[REDACTED_API_KEY]", captured)
+                self.assertIn("#t=[REDACTED]", captured)
+                proc.stop(grace_s=2.0)
+
+                # 2. GET /api/logs with unknown service -> 404 or ok: False
+                try:
+                    with urllib.request.urlopen(f"http://127.0.0.1:{port}/api/logs?service=nope") as resp:
+                        bad_logs = json.loads(resp.read().decode("utf-8"))
+                        self.assertFalse(bad_logs["ok"])
+                except urllib.error.HTTPError as exc:
+                    self.assertIn(exc.code, (400, 404))
+
+                # 3. POST /api/settings with malformed JSON -> 400
+                bad_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/settings",
+                    data=b"{not-json",
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(bad_req)
+                self.assertEqual(ctx.exception.code, 400)
+
+                # 4. POST /api/settings with invalid working_directory -> 400
+                bad_wd = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/settings",
+                    data=json.dumps({"working_directory": "../etc"}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with self.assertRaises(urllib.error.HTTPError) as ctx:
+                    urllib.request.urlopen(bad_wd)
+                self.assertEqual(ctx.exception.code, 400)
+
+                # 5. POST /api/agy/skip-welcome returns 200
+                skip_req = urllib.request.Request(
+                    f"http://127.0.0.1:{port}/api/agy/skip-welcome",
+                    data=b"{}",
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urllib.request.urlopen(skip_req) as resp:
+                    self.assertEqual(resp.status, 200)
+                    self.assertTrue(json.loads(resp.read().decode("utf-8"))["ok"])
+
+                # 6. Mutations return 409 Conflict while _resetting is True
+                sup._resetting = True
+                try:
+                    conflict_req = urllib.request.Request(
+                        f"http://127.0.0.1:{port}/api/settings",
+                        data=json.dumps({"terminal_theme": "light"}).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with self.assertRaises(urllib.error.HTTPError) as ctx:
+                        urllib.request.urlopen(conflict_req)
+                    self.assertEqual(ctx.exception.code, 409)
+                finally:
+                    sup._resetting = False
+
+                # 7. ManagedProcess cooldown auto-retry brings a failed process back after cooldown elapses
+                proc.tripped = True
+                proc.tripped_at = time.monotonic() - 1.0
+                proc.tick(time.monotonic())
+                self.assertFalse(proc.tripped)
+                self.assertTrue(proc.running)
+                proc.stop(grace_s=2.0)
+            finally:
+                srv.shutdown()
+                srv.server_close()
 
 
 if __name__ == "__main__":

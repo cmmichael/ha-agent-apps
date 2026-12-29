@@ -83,6 +83,40 @@ class TestGitGuard(unittest.TestCase):
             ).stdout.strip()
             self.assertEqual(actual, "/usr/local/share/home-agent/git-hooks")
 
+            # status reports installed, and uninstall removes core.hooksPath cleanly
+            st = self._run_guard("status", str(repo))
+            self.assertEqual(st.returncode, 0, st.stderr)
+            self.assertIn("installed", st.stdout.lower())
+
+            un = self._run_guard("uninstall", str(repo))
+            self.assertEqual(un.returncode, 0, un.stderr)
+            after = subprocess.run(
+                ["git", "-C", str(repo), "config", "--get", "core.hooksPath"],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertNotEqual(after.returncode, 0)
+
+    def test_multi_doc_bom_yaml_symlinks_and_existing_precommit_hook(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = self._init_repo(tmp)
+            # UTF-8 BOM + multi-document YAML passes cleanly
+            (repo / "multi.yaml").write_bytes("\ufeff---\na: 1\n---\nb: !secret my_key\n".encode("utf-8"))
+            # Symlink to a valid file should not crash check
+            (repo / "link.yaml").symlink_to("multi.yaml")
+            subprocess.run(["git", "-C", str(repo), "add", "multi.yaml", "link.yaml"], check=True)
+            res = self._run_guard("check", str(repo))
+            self.assertEqual(res.returncode, 0, res.stderr)
+
+            # Existing executable .git/hooks/pre-commit blocks install unless --force
+            hook = repo / ".git" / "hooks" / "pre-commit"
+            hook.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            hook.chmod(0o755)
+            blocked = self._run_guard("install", str(repo))
+            self.assertEqual(blocked.returncode, 1)
+            self.assertIn("pre-commit", blocked.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import dataclasses
 import fcntl
+import ipaddress
 import json
 import os
 import pathlib
@@ -25,6 +26,10 @@ DEFAULT_ALLOWED_HOSTS = frozenset({
     "homeassistant",
     "homeassistant.local",
 })
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+DEFAULT_BLOCKED_CDP_PORTS = frozenset({9222, 9223})
+MAX_CDP_HANDSHAKE_BYTES = 65536
+MAX_CDP_FRAME_BYTES = 64 * 1024 * 1024
 
 
 class CDPError(RuntimeError):
@@ -35,12 +40,52 @@ class NavigationBlockedError(RuntimeError):
     """Raised when a navigation targets a host outside the configured allowlist (M8)."""
 
 
+def _xor_mask(data: bytes, mask: bytes) -> bytes:
+    """Fast chunked XOR masking for RFC 6455 WebSocket payloads."""
+    if not data:
+        return b""
+    n = len(data)
+    full_mask = (mask * ((n // 4) + 1))[:n]
+    return (int.from_bytes(data, "big") ^ int.from_bytes(full_mask, "big")).to_bytes(n, "big")
+
+
+def _extract_host_token(raw: str) -> str:
+    """Normalize a host, IPv6 literal, host:port, or URL into a bare lowercase hostname."""
+    cleaned = raw.strip().lower()
+    if not cleaned:
+        return ""
+    if "://" in cleaned:
+        parsed = urllib.parse.urlparse(cleaned)
+        return (parsed.hostname or "").lower()
+    if cleaned.startswith("*."):
+        # Preserve wildcard prefix while stripping optional :port
+        rest = cleaned[2:]
+        if ":" in rest:
+            rest = rest.split(":", 1)[0]
+        return f"*.{rest}" if rest else ""
+    # Bare IPv6 address (e.g. "::1" or "fd00::1") without brackets
+    try:
+        ipaddress.ip_address(cleaned)
+        return cleaned
+    except ValueError:
+        pass
+    parsed = urllib.parse.urlparse(f"http://{cleaned}")
+    return (parsed.hostname or "").lower()
+
+
+def _effective_port(parsed: urllib.parse.ParseResult) -> int:
+    if parsed.port is not None:
+        return int(parsed.port)
+    return 443 if parsed.scheme in ("https", "wss") else 80
+
+
 @dataclasses.dataclass
 class UrlPolicy:
     """Host allowlist policy for headless browser navigation (M8)."""
 
     allowed_hosts: set[str]
     allow_external: bool = False
+    blocked_cdp_endpoints: set[tuple[str, int]] = dataclasses.field(default_factory=set)
 
     @classmethod
     def create(
@@ -49,21 +94,35 @@ class UrlPolicy:
         extra_hosts: list[str] | tuple[str, ...] = (),
         relay_host: str = "",
         allow_external: bool = False,
+        cdp_host: str = "",
+        cdp_port: int = 9222,
     ) -> UrlPolicy:
         hosts = set(DEFAULT_ALLOWED_HOSTS)
         if relay_host:
-            hosts.add(relay_host.strip().lower().strip("[]"))
+            norm = _extract_host_token(relay_host)
+            if norm:
+                hosts.add(norm)
         for raw in extra_hosts:
-            cleaned = raw.strip().lower()
-            if not cleaned:
-                continue
-            if "://" in cleaned:
-                parsed = urllib.parse.urlparse(cleaned)
-                if parsed.hostname:
-                    hosts.add(parsed.hostname.lower())
-            else:
-                hosts.add(cleaned.split(":", 1)[0].strip("[]"))
-        return cls(allowed_hosts=hosts, allow_external=allow_external)
+            norm = _extract_host_token(raw)
+            if norm:
+                hosts.add(norm)
+
+        blocked_cdp: set[tuple[str, int]] = set()
+        for lb in LOOPBACK_HOSTS:
+            for p in DEFAULT_BLOCKED_CDP_PORTS:
+                blocked_cdp.add((lb, p))
+        if cdp_host:
+            norm_cdp = _extract_host_token(cdp_host)
+            if norm_cdp:
+                blocked_cdp.add((norm_cdp, int(cdp_port)))
+                for p in DEFAULT_BLOCKED_CDP_PORTS:
+                    blocked_cdp.add((norm_cdp, p))
+
+        return cls(
+            allowed_hosts=hosts,
+            allow_external=allow_external,
+            blocked_cdp_endpoints=blocked_cdp,
+        )
 
     def check_url(self, url: str) -> tuple[bool, str]:
         cleaned = url.strip()
@@ -81,6 +140,11 @@ class UrlPolicy:
         if not host:
             return False, f"URL is missing a hostname: '{url}'"
 
+        # Always block Chromium's own unauthenticated CDP ports even when allow_external=True
+        port = _effective_port(parsed)
+        if (host, port) in self.blocked_cdp_endpoints or (host in LOOPBACK_HOSTS and port in DEFAULT_BLOCKED_CDP_PORTS):
+            return False, f"Blocked request to internal browser CDP endpoint '{host}:{port}'"
+
         if self.allow_external:
             return True, ""
 
@@ -95,7 +159,7 @@ class UrlPolicy:
         return (
             False,
             f"Navigation or request to host '{host}' is blocked by default allowlist (M8). "
-            "Add it to `browser_allowed_hosts` in Home Agent Configuration, pass `--allow-host`, "
+            "Add it to `browser_allowed_hosts` in Home Agent Settings, pass `--allow-host`, "
             "or explicitly opt in with `browser_allow_external: true` / `--allow-external`.",
         )
 
@@ -114,15 +178,25 @@ class UrlPolicy:
         return ";".join(origins)
 
     def build_ws_guard_script(self) -> str:
-        """Return JS injected on new documents to enforce the host allowlist on WebSocket/EventSource."""
+        """Return JS injected on new documents to enforce the host/CDP policy on WebSocket/EventSource."""
         allowed_list = sorted(self.allowed_hosts)
+        blocked_cdp = sorted([f"{h}:{p}" for h, p in self.blocked_cdp_endpoints])
         return f"""
 (() => {{
   const ALLOWED = {json.dumps(allowed_list)};
+  const ALLOW_EXTERNAL = {json.dumps(bool(self.allow_external))};
+  const BLOCKED_CDP = new Set({json.dumps(blocked_cdp)});
   const isAllowedUrl = (raw) => {{
     try {{
       const u = new URL(String(raw), window.location.href);
-      const host = (u.hostname || "").toLowerCase();
+      const host = (u.hostname || "").toLowerCase().replace(/^\\[|\\]$/g, "");
+      const port = u.port ? Number(u.port) : (u.protocol === "https:" || u.protocol === "wss:" ? 443 : 80);
+      if (BLOCKED_CDP.has(host + ":" + port)) {{
+        return false;
+      }}
+      if (ALLOW_EXTERNAL) {{
+        return true;
+      }}
       for (const a of ALLOWED) {{
         if (a.startsWith("*.")) {{
           const suffix = a.slice(1);
@@ -194,11 +268,18 @@ def list_targets(host: str, port: int, *, timeout: float = 8.0) -> list[dict[str
     return data if isinstance(data, list) else []
 
 
-def close_target_http(host: str, port: int, target_id: str, *, timeout: float = 5.0) -> None:
+def close_target_http(host: str, port: int, target_id: str, *, timeout: float = 5.0) -> bool:
+    """Close a CDP target via HTTP. Returns True if closed or already gone, False on transient error."""
     try:
         _cdp_http(host, port, f"/json/close/{urllib.parse.quote(target_id, safe='')}", timeout=timeout)
+        return True
+    except urllib.error.HTTPError as exc:
+        # 404 or 500 ("No such target") means target is already gone
+        if exc.code in (404, 500):
+            return True
+        return False
     except Exception:
-        pass
+        return False
 
 
 def _state_dir() -> pathlib.Path:
@@ -213,9 +294,37 @@ def _state_dir() -> pathlib.Path:
         return fallback
 
 
-def _pid_alive(pid: int) -> bool:
+def _proc_stat_info(pid: int) -> tuple[str, int] | None:
+    """Return (state_char, starttime_ticks) from /proc/<pid>/stat if readable."""
+    try:
+        raw = pathlib.Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
+        rparen = raw.rfind(")")
+        if rparen < 0:
+            return None
+        fields = raw[rparen + 2 :].split()
+        if len(fields) < 20:
+            return None
+        return fields[0], int(fields[19])
+    except (OSError, ValueError):
+        return None
+
+
+def _current_pid_starttime() -> int | None:
+    info = _proc_stat_info(os.getpid())
+    return info[1] if info is not None else None
+
+
+def _pid_alive(pid: int, expected_starttime: int | None = None) -> bool:
     if pid <= 0:
         return False
+    stat = _proc_stat_info(pid)
+    if stat is not None:
+        state_char, starttime = stat
+        if state_char in ("Z", "X", "x"):
+            return False
+        if expected_starttime is not None and starttime != expected_starttime:
+            return False
+        return True
     try:
         os.kill(pid, 0)
         return True
@@ -246,42 +355,56 @@ def _with_tab_registry(fn: Callable[[dict[str, Any]], Any]) -> Any:
             fcntl.flock(lock_handle.fileno(), fcntl.LOCK_UN)
 
 
-def cleanup_stale_tabs(host: str, port: int) -> list[str]:
-    """Close any browser tabs still registered to dead ha-browser PIDs (S5)."""
+def _prune_stale_entries(reg: dict[str, Any], host: str, port: int, live_ids: set[str] | None = None) -> list[str]:
     closed: list[str] = []
-
-    def _clean(reg: dict[str, Any]) -> None:
-        to_remove: list[str] = []
-        for target_id, entry in list(reg.items()):
-            if not isinstance(entry, dict):
-                to_remove.append(target_id)
-                continue
-            pid = int(entry.get("pid", 0) or 0)
-            if not _pid_alive(pid):
-                ehost = str(entry.get("host") or host)
-                eport = int(entry.get("port") or port)
-                close_target_http(ehost, eport, target_id)
+    to_remove: list[str] = []
+    for target_id, entry in list(reg.items()):
+        if not isinstance(entry, dict):
+            to_remove.append(target_id)
+            continue
+        if live_ids is not None and target_id not in live_ids:
+            to_remove.append(target_id)
+            continue
+        pid = int(entry.get("pid", 0) or 0)
+        raw_st = entry.get("pid_starttime")
+        expected_st = int(raw_st) if isinstance(raw_st, int) else None
+        if not _pid_alive(pid, expected_starttime=expected_st):
+            ehost = str(entry.get("host") or host)
+            eport = int(entry.get("port") or port)
+            if close_target_http(ehost, eport, target_id):
                 closed.append(target_id)
                 to_remove.append(target_id)
-        for tid in to_remove:
-            reg.pop(tid, None)
-
-    _with_tab_registry(_clean)
+    for tid in to_remove:
+        reg.pop(tid, None)
     return closed
+
+
+def cleanup_stale_tabs(host: str, port: int) -> list[str]:
+    """Close any browser tabs still registered to dead ha-browser PIDs (S5)."""
+    return _with_tab_registry(lambda reg: _prune_stale_entries(reg, host, port))
 
 
 def open_managed_tab(host: str, port: int, *, max_tabs: int = 4) -> dict[str, Any]:
     """Enforce tab cap (S5), clean crashed tabs, and open a fresh about:blank tab."""
-    cleanup_stale_tabs(host, port)
 
     def _check_and_open(reg: dict[str, Any]) -> dict[str, Any]:
         targets = list_targets(host, port)
+        live_ids = {str(t.get("id")) for t in targets if isinstance(t, dict) and t.get("id")}
+        closed = _prune_stale_entries(reg, host, port, live_ids=live_ids)
+        if closed:
+            targets = list_targets(host, port)
+
         open_pages = [t for t in targets if isinstance(t, dict) and t.get("type") == "page"]
-        # Exclude Chromium's initial idle about:blank tab when counting active tabs
-        active_pages = [
-            t for t in open_pages
-            if not (len(open_pages) == 1 and str(t.get("url", "")) in ("about:blank", ""))
-        ]
+        # Exclude at most ONE unmanaged idle about:blank startup tab kept alive by Chromium
+        skipped_startup_blank = False
+        active_pages: list[dict[str, Any]] = []
+        for t in open_pages:
+            tid = str(t.get("id") or "")
+            if not skipped_startup_blank and tid not in reg and str(t.get("url", "")) in ("about:blank", ""):
+                skipped_startup_blank = True
+                continue
+            active_pages.append(t)
+
         if len(active_pages) >= max_tabs:
             raise CDPError(
                 f"Headless browser concurrent tab limit reached ({len(active_pages)}/{max_tabs}). "
@@ -299,12 +422,16 @@ def open_managed_tab(host: str, port: int, *, max_tabs: int = 4) -> dict[str, An
         if not isinstance(target, dict) or not target.get("id"):
             raise CDPError(f"Unexpected /json/new response: {target!r}")
 
-        reg[str(target["id"])] = {
+        entry: dict[str, Any] = {
             "pid": os.getpid(),
             "host": host,
             "port": port,
             "created_at": time.time(),
         }
+        st = _current_pid_starttime()
+        if st is not None:
+            entry["pid_starttime"] = st
+        reg[str(target["id"])] = entry
         return target
 
     return _with_tab_registry(_check_and_open)
@@ -328,7 +455,7 @@ def rewrite_ws_url(ws_url: str, host: str, port: int) -> tuple[str, int, str]:
         path = f"{path}?{parsed.query}"
     ws_host = parsed.hostname or host
     ws_port = parsed.port or port
-    if ws_host in ("127.0.0.1", "localhost", "::1") and host not in ("127.0.0.1", "localhost", "::1"):
+    if ws_host in LOOPBACK_HOSTS and host not in LOOPBACK_HOSTS:
         ws_host = host
         ws_port = port
     return ws_host, ws_port, path
@@ -345,11 +472,16 @@ class CDPWebSocketClient:
         self._fragments: list[bytes] = []
         self._next_id = 0
         self._event_handlers: list[Callable[[str, dict[str, Any]], None]] = []
-        self._handshake(host, port, path)
+        try:
+            self._handshake(host, port, path)
+        except Exception:
+            self.close()
+            raise
 
     def _handshake(self, host: str, port: int, path: str) -> None:
         key = base64.b64encode(os.urandom(16)).decode("ascii")
-        host_hdr = f"{host}:{port}"
+        host_fmt = f"[{host}]" if ":" in host and not host.startswith("[") else host
+        host_hdr = f"{host_fmt}:{port}"
         req = (
             f"GET {path} HTTP/1.1\r\n"
             f"Host: {host_hdr}\r\n"
@@ -365,6 +497,8 @@ class CDPWebSocketClient:
             if not chunk:
                 raise CDPError("CDP WebSocket handshake closed prematurely")
             self._buf.extend(chunk)
+            if len(self._buf) > MAX_CDP_HANDSHAKE_BYTES:
+                raise CDPError("CDP WebSocket handshake header too large")
 
         sep = self._buf.index(b"\r\n\r\n")
         head = bytes(self._buf[:sep]).decode("latin1", errors="replace")
@@ -409,6 +543,9 @@ class CDPWebSocketClient:
             length = struct.unpack("!Q", buf[offset : offset + 8])[0]
             offset += 8
 
+        if length > MAX_CDP_FRAME_BYTES:
+            raise CDPError(f"CDP frame exceeds maximum size ({length} bytes)")
+
         mask_key = b""
         if masked:
             if len(buf) < offset + 4:
@@ -423,7 +560,7 @@ class CDPWebSocketClient:
         payload = bytes(buf[offset:frame_end])
         del buf[:frame_end]
         if masked:
-            payload = bytes(b ^ mask_key[i & 3] for i, b in enumerate(payload))
+            payload = _xor_mask(payload, mask_key)
         return fin, opcode, payload
 
     def _send_frame(self, payload: bytes, opcode: int = 0x1) -> None:
@@ -439,7 +576,7 @@ class CDPWebSocketClient:
             header.append(0x80 | 127)
             header.extend(struct.pack("!Q", length))
         header.extend(mask)
-        masked = bytes(b ^ mask[i & 3] for i, b in enumerate(payload))
+        masked = _xor_mask(payload, mask)
         self._sock.sendall(bytes(header) + masked)
 
     def _recv_message(self, deadline: float) -> dict[str, Any]:
@@ -460,16 +597,32 @@ class CDPWebSocketClient:
             if opcode in (0x0, 0x1, 0x2):
                 self._fragments.append(payload)
                 if fin:
-                    raw = b"".join(self._fragments).decode("utf-8")
-                    self._fragments.clear()
-                    return json.loads(raw)
+                    try:
+                        raw = b"".join(self._fragments).decode("utf-8")
+                        return json.loads(raw)
+                    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                        raise CDPError(f"Malformed CDP JSON frame: {exc}") from exc
+                    finally:
+                        self._fragments.clear()
+                continue
+            raise CDPError(f"Unsupported CDP WebSocket opcode: {opcode}")
 
-    def send(self, method: str, params: dict[str, Any] | None = None, *, timeout: float = 30.0) -> dict[str, Any]:
+    def send(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        timeout: float = 30.0,
+        session_id: str | None = None,
+    ) -> dict[str, Any]:
         self._next_id += 1
         cmd_id = self._next_id
         msg: dict[str, Any] = {"id": cmd_id, "method": method}
         if params:
             msg["params"] = params
+        if session_id:
+            msg["sessionId"] = session_id
+        self._sock.settimeout(max(1.0, timeout))
         self._send_frame(json.dumps(msg, separators=(",", ":")).encode("utf-8"))
 
         deadline = time.monotonic() + timeout
@@ -478,6 +631,9 @@ class CDPWebSocketClient:
             if "method" in reply and "id" not in reply:
                 ev_method = str(reply["method"])
                 ev_params = reply.get("params") if isinstance(reply.get("params"), dict) else {}
+                if "sessionId" in reply and "sessionId" not in ev_params:
+                    ev_params = dict(ev_params)
+                    ev_params["_sessionId"] = reply["sessionId"]
                 for handler in list(self._event_handlers):
                     handler(ev_method, ev_params)
                 continue
@@ -502,23 +658,32 @@ class CDPWebSocketClient:
             if "method" in reply and "id" not in reply:
                 ev_method = str(reply["method"])
                 ev_params = reply.get("params") if isinstance(reply.get("params"), dict) else {}
+                if "sessionId" in reply and "sessionId" not in ev_params:
+                    ev_params = dict(ev_params)
+                    ev_params["_sessionId"] = reply["sessionId"]
                 for handler in list(self._event_handlers):
                     handler(ev_method, ev_params)
 
-    def send_async(self, method: str, params: dict[str, Any] | None = None) -> None:
-        """Send a fire-and-forget CDP command (used inside event callbacks such as Fetch.requestPaused)."""
+    def send_async(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        *,
+        session_id: str | None = None,
+    ) -> int:
+        """Fire-and-forget CDP command (used inside event callbacks like Fetch.requestPaused)."""
         self._next_id += 1
-        msg: dict[str, Any] = {"id": self._next_id, "method": method}
+        cmd_id = self._next_id
+        msg: dict[str, Any] = {"id": cmd_id, "method": method}
         if params:
             msg["params"] = params
+        if session_id:
+            msg["sessionId"] = session_id
         self._send_frame(json.dumps(msg, separators=(",", ":")).encode("utf-8"))
+        return cmd_id
 
     def close(self) -> None:
         try:
-            self._send_frame(struct.pack("!H", 1000), opcode=0x8)
-        except Exception:
-            pass
-        try:
             self._sock.close()
-        except Exception:
+        except OSError:
             pass

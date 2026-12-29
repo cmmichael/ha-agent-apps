@@ -40,11 +40,11 @@ Check `remote_setup` in the diagnostic output and only walk through unconfigured
 
 2. **PI WEB via Home Assistant Ingress (`/pi/`, optional secondary workspace):**
    - Already inherits existing Home Assistant remote access (Nabu Casa, Tailscale, Cloudflare Tunnel, or reverse proxy) with zero extra ports.
-   - If `provider_auth_ready` is `false`: mention briefly (as optional if Antigravity is already active) that they can set `gemini_api_key` in **Home Agent → Configuration** (and restart) or open **Terminal** and run `pi` → `/login`.
-   - If they expose Home Assistant on a custom domain and want extra host-header restriction, mention `pi_web_allowed_hosts`.
+   - If `provider_auth_ready` is `false`: mention briefly (as optional if Antigravity is already active) that they can set **Gemini API key** in **Home Agent Web UI → Settings** (applied live, no restart required) or open **Terminal** and run `pi` → `/login`.
+   - If they expose Home Assistant on a custom domain and want extra host-header restriction, mention **PI WEB allowed hosts** (`pi_web_allowed_hosts`) in **Home Agent Web UI → Settings**.
 
 3. **Optional Companion Tools:**
-   - **Headless Browser (`playwright-browser`):** If `browser.state` is `not_installed`, offer to have them install **Playwright Browser** from **HA Agent Apps** (leaving `boot: manual` — Home Agent starts it on demand for `ha-browser` visual dashboard/card verification).
+   - **Headless Browser (`playwright-browser`):** If `browser.state` is `not_installed`, offer to have them install **Playwright Browser** from **HA Agent Apps** (leaving `boot: manual` — Home Agent starts it on demand for `ha-browser` visual dashboard/card verification, or they can start/test it anytime from the **Companion Tools** card in the Web UI).
    - **GitHub CLI (`gh`):** If they plan to sync `/homeassistant` with GitHub or open PRs, mention `gh auth login` (and `gh auth setup-git` for HTTPS pushes — both persist under `/data/state/`) and adding any personal/house terms to `/data/state/public-hygiene-denylist.txt`.
 
 ## Step 4: Report the Home Assistant Diagnostic (`hass`)
@@ -64,7 +64,7 @@ Summarize `home_assistant` cleanly without dumping raw PII or noisy entity lists
 Present 3–5 concrete, prioritized next steps grounded directly in `suggestions` and the diagnostics above (for example: resolving Supervisor issues, triaging top failing integrations or unavailable entities, installing `playwright-browser`, or reviewing key automations/dashboards).
 
 - **Git guard caveat:** Before suggesting `ha-git-guard install /homeassistant`, check `workspace.git.tracks_sensitive_files`. If `true`, warn the user that `ha-git-guard` blocks commits touching tracked `secrets.yaml` / `.storage/*` files (common in private full-config backup repos) and sets a container-local `core.hooksPath` invisible to other Apps.
-- **Personalize house rules:** Offer to record 2–3 house-specific preferences (naming conventions, quiet hours, do-not-touch devices) in `/homeassistant/.home-agent/AGENTS.user.md` so every future `agy` and `pi` session respects them.
+- **Personalize house rules:** Offer to record 2–3 house-specific preferences (naming conventions, quiet hours, do-not-touch devices) in `/homeassistant/.home-agent/AGENTS.user.md` — Home Agent automatically syncs edits into live `agy` and `pi` instructions within seconds (or run `ha-first-run sync-instructions` immediately).
 
 ## Step 6: Mark First-Run Complete
 
@@ -74,7 +74,7 @@ Once the user has reviewed the diagnostic and remote setup guidance (or asked to
 ha-first-run complete --notes "Initial diagnostics and remote setup reviewed"
 ```
 
-Let the user know they can re-run `/skill:first-run` (or `ha-first-run diag`) anytime, or run `ha-first-run reset` (or click **Reset all** in the Home Agent topbar) to re-trigger automatic onboarding.
+Let the user know they can re-run `/skill:first-run` (or `ha-first-run diag`) anytime, run `ha-first-run reset` to clear only the onboarding completion marker (keeping sign-ins and conversations), or run `ha-first-run reset --all` / click **Reset all** in the Home Agent topbar to sign out and purge all saved conversations and app state under `/data/state/` while preserving `/homeassistant` and Web UI settings.
 
 ## Guardrails
 

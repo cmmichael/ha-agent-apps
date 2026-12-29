@@ -51,11 +51,18 @@ class BrowserEndpoint:
 
 
 def parse_host_port(raw: str, default_port: int = DEFAULT_CDP_PORT) -> tuple[str, int]:
-    """Parse 'host', 'host:port', or 'http(s)://host:port' into (host, port)."""
+    """Parse 'host', 'host:port', IPv6 literal, or 'http(s)://host:port' into (host, port)."""
+    import ipaddress
+
     cleaned = raw.strip()
     if not cleaned:
         raise ValueError("Empty browser CDP host")
     if "://" not in cleaned:
+        try:
+            ipaddress.ip_address(cleaned)
+            return cleaned, default_port
+        except ValueError:
+            pass
         cleaned = f"http://{cleaned}"
     parsed = urllib.parse.urlparse(cleaned)
     host = parsed.hostname or ""
@@ -122,7 +129,8 @@ def _supervisor_request(
     headers = {"Accept": "application/json"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
-    req = urllib.request.Request(url, method=method, headers=headers)
+    data = b"" if method.upper() in ("POST", "PUT", "PATCH") else None
+    req = urllib.request.Request(url, data=data, method=method, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
@@ -176,10 +184,10 @@ def resolve_browser_endpoint(
 ) -> BrowserEndpoint:
     """Resolve the external Chromium CDP endpoint at call time (never cached from boot)."""
     opts = options if options is not None else load_options()
+    # Explicit CLI arg or per-invocation HA_BROWSER_CDP_HOST wins, then live Web UI settings.json
     raw_override = (
         override_host.strip()
         or os.environ.get("HA_BROWSER_CDP_HOST", "").strip()
-        or os.environ.get("HOME_AGENT_BROWSER_CDP_HOST", "").strip()
         or opts.browser_cdp_host.strip()
     )
 
@@ -243,14 +251,22 @@ def resolve_browser_endpoint(
         reported_state = "stopped" if addon_state != "started" else "unreachable"
         return BrowserEndpoint(host=hostname, port=DEFAULT_CDP_PORT, slug=slug, source="supervisor", state=reported_state)
 
-    # M3: Browser add-on boots manually; start it on demand via Supervisor and wait up to 2 minutes
-    try:
-        start_supervisor_addon(sup_url, token, slug)
-    except Exception as exc:
-        raise BrowserDiscoveryError(
-            f"Found Playwright Browser App '{slug}' (host '{hostname}'), but failed to start it via Supervisor: {exc}. "
-            f"Start '{slug}' manually in Home Assistant Settings -> Apps and inspect its logs."
-        ) from exc
+    # M3: Browser add-on boots manually; start it on demand via Supervisor (skip POST if already booting)
+    if addon_state != "started":
+        try:
+            start_supervisor_addon(sup_url, token, slug)
+        except urllib.error.HTTPError as exc:
+            # HTTP 400 commonly means another concurrent call already started the add-on; proceed to readiness poll
+            if exc.code != 400:
+                raise BrowserDiscoveryError(
+                    f"Found Playwright Browser App '{slug}' (host '{hostname}'), but failed to start it via Supervisor: {exc}. "
+                    f"Start '{slug}' manually in Home Assistant Settings -> Apps and inspect its logs."
+                ) from exc
+        except Exception as exc:
+            raise BrowserDiscoveryError(
+                f"Found Playwright Browser App '{slug}' (host '{hostname}'), but failed to start it via Supervisor: {exc}. "
+                f"Start '{slug}' manually in Home Assistant Settings -> Apps and inspect its logs."
+            ) from exc
 
     deadline = time.monotonic() + max(1.0, float(wait_seconds))
     while time.monotonic() < deadline:

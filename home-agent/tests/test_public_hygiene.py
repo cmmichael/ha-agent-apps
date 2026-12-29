@@ -216,6 +216,42 @@ class TestPublicHygieneScanner(unittest.TestCase):
         self.assertEqual(out["decision"], "deny")
         self.assertIn("pii-hostname", out["reason"])
 
+    def test_compound_shell_segments_and_expanded_gh_and_secrets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            ext_repo = pathlib.Path(tmp) / "ext"
+            ext_repo.mkdir()
+            subprocess.run(["git", "init", "-q", str(ext_repo)], check=True)
+            subprocess.run(["git", "-C", str(ext_repo), "config", "user.email", "dev@example.com"], check=True)
+            subprocess.run(["git", "-C", str(ext_repo), "config", "user.name", "Dev"], check=True)
+
+            # Compound command starting in /homeassistant cannot bypass scan on an external git -C repo
+            compound_cmd = f"cd /homeassistant && git -C {ext_repo} commit -m 'Found at " + "192.168." + "42.9'"
+            res = self._run_cli(
+                "--pi-tool-call",
+                stdin_text=json.dumps({"command": compound_cmd, "cwd": "/homeassistant"}),
+            )
+            self.assertEqual(res.returncode, 0)
+            out = json.loads(res.stdout)
+            self.assertEqual(out["decision"], "deny")
+            self.assertIn("pii-lan-ip", out["reason"])
+
+            # gh pr merge --body and gh api -X post with lowercase method are both scanned
+            merge_cmd = "gh pr merge 5 --body 'From " + "person." + "alice'"
+            res_merge = self._run_cli("--pi-tool-call", stdin_text=json.dumps({"command": merge_cmd, "cwd": str(ext_repo)}))
+            self.assertEqual(json.loads(res_merge.stdout)["decision"], "deny")
+
+            api_cmd = "gh api repos/o/r/issues -X post -fbody='Host " + "mybox" + ".duckdns." + "org'"
+            res_api = self._run_cli("--pi-tool-call", stdin_text=json.dumps({"command": api_cmd, "cwd": str(ext_repo)}))
+            self.assertEqual(json.loads(res_api.stdout)["decision"], "deny")
+
+            # Expanded secret patterns (AWS, GitLab, Slack)
+            aws_tok = "AKIA" + "IOSFODNN7EXAMPLE"
+            gl_tok = "glpat-" + "abcdef1234567890ABCD"
+            slack_tok = "xoxb-" + "12345678901-abcdefghijkl"
+            for tok in (aws_tok, gl_tok, slack_tok):
+                scan_res = self._run_cli("--text", tok)
+                self.assertEqual(scan_res.returncode, 1, f"Expected secret detection for prefix {tok[:5]}")
+
 
 if __name__ == "__main__":
     unittest.main()

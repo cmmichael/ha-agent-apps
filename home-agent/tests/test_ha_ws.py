@@ -122,9 +122,16 @@ class MockHAWebSocketServer:
             _send_server_frame(conn, b"hi", opcode=0x9)
             if cmd.get("type") == "fail_me":
                 reply = {"id": cmd["id"], "type": "result", "success": False, "error": {"code": "boom"}}
+                _send_server_frame(conn, json.dumps(reply).encode("utf-8"))
+            elif cmd.get("type") == "subscribe_events":
+                reply = {"id": cmd["id"], "type": "result", "success": True, "result": None}
+                _send_server_frame(conn, json.dumps(reply).encode("utf-8"))
+                for seq in (1, 2):
+                    ev = {"id": cmd["id"], "type": "event", "event": {"seq": seq}}
+                    _send_server_frame(conn, json.dumps(ev).encode("utf-8"))
             else:
                 reply = {"id": cmd["id"], "type": "result", "success": True, "result": {"echo": cmd.get("type")}}
-            _send_server_frame(conn, json.dumps(reply).encode("utf-8"))
+                _send_server_frame(conn, json.dumps(reply).encode("utf-8"))
 
     def close(self) -> None:
         self._stop = True
@@ -159,6 +166,19 @@ class TestHaWs(unittest.TestCase):
         data = json.loads(res.stdout.strip())
         self.assertTrue(data["success"])
         self.assertEqual(data["result"]["echo"], "config/area_registry/list")
+
+    def test_result_only_and_events_streaming(self) -> None:
+        res_only = self._run("--result-only", '{"type":"config/area_registry/list"}')
+        self.assertEqual(res_only.returncode, 0, res_only.stderr)
+        self.assertEqual(json.loads(res_only.stdout.strip()), {"echo": "config/area_registry/list"})
+
+        res_ev = self._run("--events", "2", '{"type":"subscribe_events"}')
+        self.assertEqual(res_ev.returncode, 0, res_ev.stderr)
+        lines = [json.loads(line) for line in res_ev.stdout.strip().splitlines()]
+        self.assertEqual(len(lines), 3)
+        self.assertEqual(lines[0]["type"], "result")
+        self.assertEqual(lines[1]["event"]["seq"], 1)
+        self.assertEqual(lines[2]["event"]["seq"], 2)
 
     def test_batch_keep_going(self) -> None:
         batch = json.dumps([{"type": "fail_me"}, {"type": "ping_ok"}])

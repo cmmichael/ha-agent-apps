@@ -8,11 +8,18 @@
   <meta property="og:title" content="Home Agent — Bring direct AI development into your Home Assistant" />
   <meta property="og:description" content="Instead of making limited edits through an MCP app, run Google Antigravity and Pi natively inside Home Assistant to control devices, build custom apps and dashboards, diagnose issues, and manage your server." />
   <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://cmmichael.github.io/ha-agent-apps/" />
+  <meta property="og:image" content="https://cmmichael.github.io/ha-agent-apps/assets/threejs-floorplan.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="Home Agent — Bring direct AI development into your Home Assistant" />
+  <meta name="twitter:description" content="Run Google Antigravity and Pi natively inside Home Assistant to control devices, build custom apps and dashboards, diagnose problems, and manage your server from anywhere." />
+  <meta name="twitter:image" content="https://cmmichael.github.io/ha-agent-apps/assets/threejs-floorplan.jpg" />
   <link rel="icon" type="image/png" href="assets/home-agent-logo.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=JetBrains+Mono:wght@500;600&family=Plus+Jakarta+Sans:wght@600;700;800&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="styles.css?v=2" />
+  <link rel="stylesheet" href="styles.css?v=3" />
+  <noscript><style>.reveal { opacity: 1 !important; transform: none !important; }</style></noscript>
 </head>
 <body>
   <!-- Shared gradients for crisp Antigravity SVG marks -->
@@ -105,11 +112,11 @@
 
         <div class="showcase-wrap" id="showcase-wrap" aria-label="Interactive Home Agent example sessions">
           <div class="scenario-tabs" role="tablist" aria-label="Example Home Agent tasks">
-            <button class="scenario-tab active" type="button" role="tab" aria-selected="true" id="tab-dashboards" data-scenario="dashboards">Dashboards</button>
-            <button class="scenario-tab" type="button" role="tab" aria-selected="false" id="tab-devices" data-scenario="devices">Control</button>
-            <button class="scenario-tab" type="button" role="tab" aria-selected="false" id="tab-config" data-scenario="config">Edit Config</button>
-            <button class="scenario-tab" type="button" role="tab" aria-selected="false" id="tab-backup" data-scenario="backup">Backups</button>
-            <button class="scenario-tab" type="button" role="tab" aria-selected="false" id="tab-diagnose" data-scenario="diagnose">Diagnose</button>
+            <button class="scenario-tab active" type="button" role="tab" aria-selected="true" aria-controls="panel-dashboards" tabindex="0" id="tab-dashboards" data-scenario="dashboards">Dashboards</button>
+            <button class="scenario-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-devices" tabindex="-1" id="tab-devices" data-scenario="devices">Control</button>
+            <button class="scenario-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-config" tabindex="-1" id="tab-config" data-scenario="config">Edit Config</button>
+            <button class="scenario-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-backup" tabindex="-1" id="tab-backup" data-scenario="backup">Backups</button>
+            <button class="scenario-tab" type="button" role="tab" aria-selected="false" aria-controls="panel-diagnose" tabindex="-1" id="tab-diagnose" data-scenario="diagnose">Diagnose</button>
           </div>
 
           <div class="showcase">
@@ -137,7 +144,7 @@
               <span class="showcase-badge">Connected</span>
             </div>
 
-            <div class="showcase-body" id="showcase-body" aria-live="polite"></div>
+            <div class="showcase-body" id="showcase-body"></div>
           </div>
         </div>
       </div>
@@ -588,6 +595,6 @@
     </div>
   </footer>
 
-  <script src="app.js?v=2"></script>
+  <script src="app.js?v=3"></script>
 </body>
 </html>

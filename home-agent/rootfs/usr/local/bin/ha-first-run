@@ -41,6 +41,7 @@ from provision import (  # noqa: E402
     DEFAULT_AGENTS_USER_CONTENT,
     RuntimePaths,
     resolve_agy_permission_preset,
+    sync_agent_instructions,
 )
 
 DEFAULT_MARKER_PATH = pathlib.Path("/data/state/first-run-completed.json")
@@ -49,6 +50,7 @@ DEFAULT_STATUS_API_URL = "http://127.0.0.1:8098/api/status"
 DEFAULT_SUPERVISOR_URL = "http://supervisor"
 
 MAX_WELCOME_SEED_ATTEMPTS = 2
+MAX_LOG_READ_BYTES = 512 * 1024
 WELCOME_SEED_SETTINGS: dict[str, Any] = {
     "toolPermission": "strict",
     "permissions": {
@@ -63,15 +65,16 @@ WELCOME_SEED_SETTINGS: dict[str, Any] = {
     },
 }
 
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 LOG_ERROR_RE = re.compile(r"\b(ERROR|WARNING)\s+\([^)]+\)\s+\[([^\]]+)\]")
 CONVERSATION_ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b", re.IGNORECASE)
-PERSONAL_ENTITY_PREFIXES = ("person.", "device_tracker.", "notify.mobile_app_")
-SENSITIVE_TRACKED_PATHS = (
-    "secrets.yaml",
-    ".storage/auth",
-    ".storage/core.config_entries",
-    ".storage/application_credentials",
-    ".storage/cloud",
+SENSITIVE_TRACKED_PATTERNS: tuple[re.Pattern[str], ...] = (
+    re.compile(r"(^|/)secrets\.yaml$", re.IGNORECASE),
+    re.compile(r"(^|/)\.env(\.[^/]+)?$", re.IGNORECASE),
+    re.compile(r"(^|/)\.git-credentials$", re.IGNORECASE),
+    re.compile(r"(^|/)\.netrc$", re.IGNORECASE),
+    re.compile(r"^\.storage/(auth|auth_provider\..*|core\.config_entries|application_credentials|cloud.*)$", re.IGNORECASE),
+    re.compile(r"\.(pem|key|p12|pfx|kdbx|token)$", re.IGNORECASE),
 )
 
 
@@ -107,13 +110,22 @@ def _http_get_json(url: str, *, token: str = "", timeout: float = 5.0) -> Any:
         return json.loads(resp.read().decode("utf-8"))
 
 
-def _http_get_text(url: str, *, token: str = "", timeout: float = 5.0) -> str:
+def _http_get_text(url: str, *, token: str = "", timeout: float = 5.0, max_bytes: int = MAX_LOG_READ_BYTES) -> str:
     headers = {"Accept": "text/plain"}
     if token:
         headers["Authorization"] = f"Bearer {token}"
     req = urllib.request.Request(url, headers=headers)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
-        return resp.read().decode("utf-8", errors="replace")
+        # Keep the tail up to max_bytes so huge Core logs stay bounded in memory
+        tail = bytearray()
+        while True:
+            chunk = resp.read(65536)
+            if not chunk:
+                break
+            tail.extend(chunk)
+            if len(tail) > max_bytes:
+                del tail[: len(tail) - max_bytes]
+        return bytes(tail).decode("utf-8", errors="replace")
 
 
 def _run_quick(cmd: list[str], *, timeout: float = 6.0) -> tuple[int, str]:
@@ -182,17 +194,37 @@ def _git_repo_info(work_dir: pathlib.Path) -> dict[str, Any]:
             "has_pre_commit_hook": False,
             "tracks_sensitive_files": False,
         }
-    _, hooks_path = _run_quick(["git", "-C", str(work_dir), "config", "--local", "--get", "core.hooksPath"])
-    has_default_hook = (work_dir / ".git" / "hooks" / "pre-commit").is_file()
-    tracked_rc, tracked_out = _run_quick(
-        ["git", "-C", str(work_dir), "ls-files", "--", *SENSITIVE_TRACKED_PATHS]
-    )
-    tracks_sensitive = tracked_rc == 0 and bool(tracked_out.strip())
+    hp_rc, hp_out = _run_quick(["git", "-C", str(work_dir), "config", "--local", "--get", "core.hooksPath"])
+    hooks_path = hp_out.strip() if hp_rc == 0 else ""
+
+    has_pre_commit = False
+    if hooks_path:
+        hdir = pathlib.Path(hooks_path)
+        if not hdir.is_absolute():
+            hdir = work_dir / hdir
+        cand = hdir / "pre-commit"
+        has_pre_commit = cand.is_file() and os.access(cand, os.X_OK)
+    else:
+        gp_rc, gp_out = _run_quick(["git", "-C", str(work_dir), "rev-parse", "--git-path", "hooks/pre-commit"])
+        if gp_rc == 0 and gp_out.strip():
+            cand = pathlib.Path(gp_out.strip())
+            if not cand.is_absolute():
+                cand = work_dir / cand
+            has_pre_commit = cand.is_file() and os.access(cand, os.X_OK)
+
+    tracked_rc, tracked_out = _run_quick(["git", "-C", str(work_dir), "-c", "core.quotePath=false", "ls-files"])
+    tracks_sensitive = False
+    if tracked_rc == 0 and tracked_out:
+        for rel in tracked_out.splitlines():
+            if any(pat.search(rel) for pat in SENSITIVE_TRACKED_PATTERNS):
+                tracks_sensitive = True
+                break
+
     return {
         "exists": True,
         "is_git_repo": True,
         "hooks_path": hooks_path,
-        "has_pre_commit_hook": bool(hooks_path or has_default_hook),
+        "has_pre_commit_hook": has_pre_commit,
         "tracks_sensitive_files": tracks_sensitive,
     }
 
@@ -221,6 +253,23 @@ def _resolve_agy_permission_preset(
     if live_preset:
         return live_preset
     return resolve_agy_permission_preset(RuntimePaths(data_dir=data_dir))
+
+
+def _has_pi_auth_file(pi_auth_file: pathlib.Path) -> bool:
+    if not pi_auth_file.is_file():
+        return False
+    parsed = read_json_safe(pi_auth_file, default=None)
+    return isinstance(parsed, dict) and bool(parsed)
+
+
+def _parse_iso_dt(value: str) -> datetime.datetime:
+    try:
+        dt = datetime.datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return dt
+    except ValueError:
+        return datetime.datetime.min.replace(tzinfo=datetime.timezone.utc)
 
 
 def collect_self_diag(
@@ -275,7 +324,7 @@ def collect_self_diag(
     pi_auth_configured = bool(
         options.gemini_api_key
         or os.environ.get("GEMINI_API_KEY")
-        or (pi_auth_file.is_file() and pi_auth_file.stat().st_size > 2)
+        or _has_pi_auth_file(pi_auth_file)
     )
 
     agy_hooks_path = home / ".gemini" / "config" / "hooks.json"
@@ -494,8 +543,8 @@ def collect_hass_diag(
                     partial_count += 1
                     if bdate:
                         partial_dates.append(bdate)
-            full_dates.sort()
-            partial_dates.sort()
+            full_dates.sort(key=_parse_iso_dt)
+            partial_dates.sort(key=_parse_iso_dt)
             result["backups"] = {
                 "total": len(backups_list),
                 "full_count": full_count,
@@ -528,7 +577,7 @@ def collect_hass_diag(
     except Exception:
         pass
 
-    # 4. Live Entity Inventory (aggregated counts only — no personal entity IDs)
+    # 4. Live Entity Inventory (aggregated domain counts only — never personal entity IDs)
     try:
         states = _http_get_json(f"{sup_url}/core/api/states", token=tok)
         if isinstance(states, list):
@@ -548,8 +597,7 @@ def collect_hass_diag(
                 domain_counts[domain] += 1
                 if state == "unavailable":
                     unavailable += 1
-                    if not eid.startswith(PERSONAL_ENTITY_PREFIXES):
-                        unavail_domains[domain] += 1
+                    unavail_domains[domain] += 1
                 elif state == "unknown":
                     unknown += 1
                 if domain == "automation" and state == "off":
@@ -575,7 +623,8 @@ def collect_hass_diag(
         errors = 0
         warnings = 0
         err_components: collections.Counter[str] = collections.Counter()
-        for line in logs_text.splitlines()[-1500:]:
+        for raw_line in logs_text.splitlines()[-1500:]:
+            line = ANSI_RE.sub("", raw_line)
             m = LOG_ERROR_RE.search(line)
             if not m:
                 continue
@@ -602,17 +651,38 @@ def build_remote_setup_summary(self_diag: dict[str, Any], hass_diag: dict[str, A
     pi = self_diag["harnesses"]["pi"]
     core = hass_diag.get("core") or {}
 
+    pi_running = pi["pi_web_server"] == "running" and pi["pi_web_sessiond"] == "running"
+    if not pi["pi_web_enabled"]:
+        pi_next = "Disabled — enable PI WEB in Home Agent Web UI → Settings if you want a secondary browser harness."
+    elif not pi_running and (pi["pi_web_server"] != "unknown" or pi["pi_web_sessiond"] != "unknown"):
+        pi_next = "PI WEB is enabled but not running — open Home Agent Web UI → Logs to inspect and restart it."
+    elif not pi["provider_auth_detected"]:
+        pi_next = "Add a Gemini API key in Home Agent Web UI → Settings or run `pi` -> `/login` in Terminal."
+    else:
+        pi_next = "Ready — open PI WEB in the Home Agent sidebar and add /homeassistant."
+
+    agy_state = str(agy.get("remote_control_state") or "unknown").strip().lower()
+    if agy["signed_in"] and agy["remote_control_enabled"]:
+        if agy_state == "failed":
+            agy_next = "Antigravity Remote Control failed to start — open Home Agent Web UI → Logs and click Restart."
+        elif agy_state == "seeding_welcome":
+            agy_next = "Seeding your initial welcome audit conversation — Remote Control will connect automatically shortly."
+        else:
+            agy_next = "Ready — open https://antigravity.google.com or Antigravity Mobile to connect."
+    elif agy["signed_in"]:
+        agy_next = "Signed in, Remote Control paused — click 'Start Remote Control' in the Home Agent sidebar."
+    elif agy["remote_control_enabled"]:
+        agy_next = "Click 'Sign in to Antigravity' in the Home Agent sidebar (or run `agy login --no-browser` in Terminal) to link your Google Account."
+    else:
+        agy_next = "Opt-in: open Home Agent in the sidebar and click 'Sign in to Antigravity'."
+
     return {
         "pi_web_over_ingress": {
             "enabled": pi["pi_web_enabled"],
-            "running": pi["pi_web_server"] == "running" and pi["pi_web_sessiond"] == "running",
+            "running": pi_running,
             "provider_auth_ready": pi["provider_auth_detected"],
             "ha_external_access_detected": bool(core.get("external_url_configured") or core.get("nabu_casa_configured")),
-            "next_step": (
-                "Ready — open PI WEB in the Home Agent sidebar and add /homeassistant."
-                if pi["pi_web_enabled"] and pi["provider_auth_detected"]
-                else "Set `gemini_api_key` in Home Agent Configuration or run `pi` -> `/login` in Terminal."
-            ),
+            "next_step": pi_next,
         },
         "antigravity_remote_control": {
             "enabled": agy["remote_control_enabled"],
@@ -621,15 +691,7 @@ def build_remote_setup_summary(self_diag: dict[str, Any], hass_diag: dict[str, A
             "default_mode": agy["default_mode"],
             "permission_preset": agy.get("permission_preset", "turbo"),
             "machine_name": agy["remote_name"],
-            "next_step": (
-                "Ready — open https://antigravity.google.com or Antigravity Mobile to connect."
-                if agy["remote_control_enabled"] and agy["signed_in"]
-                else (
-                    "Click 'Sign in to Antigravity' in the Home Agent sidebar (or run `agy login --no-browser` in Terminal) to link your Google Account."
-                    if agy["remote_control_enabled"]
-                    else "Opt-in: open Home Agent in the sidebar and click 'Sign in to Antigravity'."
-                )
-            ),
+            "next_step": agy_next,
         },
         "github_cli": {
             "authenticated": self_diag["tools"]["gh_authenticated"],
@@ -693,7 +755,7 @@ def build_suggestions(self_diag: dict[str, Any], hass_diag: dict[str, Any], remo
                 else "Configure a model provider for Pi / PI WEB"
             ),
             "detail": "No Gemini API key or Pi OAuth credential was detected yet.",
-            "next_step": "Add `gemini_api_key` in Home Agent Configuration (or run `pi` -> `/login` in Terminal) if you want to use PI WEB.",
+            "next_step": "Add a Gemini API key in Home Agent Web UI → Settings (or run `pi` -> `/login` in Terminal) if you want to use PI WEB.",
         })
 
     if not agy_ready:
@@ -807,7 +869,23 @@ def _read_app_version() -> str:
 
 def _load_runtime_options() -> AppOptions:
     raw_opts_path = os.environ.get("HOME_AGENT_OPTIONS_PATH", "").strip()
-    return load_options(pathlib.Path(raw_opts_path)) if raw_opts_path else load_options()
+    if raw_opts_path:
+        return load_options(pathlib.Path(raw_opts_path))
+    if os.environ.get("HOME_AGENT_DATA_DIR", "").strip():
+        return load_options(_data_dir() / "state" / "settings.json")
+    return load_options()
+
+
+def _parse_conversation_ids(raw_out: str) -> list[str]:
+    cleaned = ANSI_RE.sub("", raw_out or "")
+    if "no saved conversations found" in cleaned.lower():
+        return []
+    ids: list[str] = []
+    for line in cleaned.splitlines():
+        m = CONVERSATION_ID_RE.match(line.strip())
+        if m:
+            ids.append(m.group(0))
+    return ids
 
 
 def _count_saved_agy_conversations() -> int | None:
@@ -815,9 +893,7 @@ def _count_saved_agy_conversations() -> int | None:
     rc, out = _run_quick(["agy", "conversations", "list", "--limit", "0"], timeout=10.0)
     if rc != 0:
         return None
-    if "no saved conversations found" in out.lower():
-        return 0
-    return sum(1 for line in out.splitlines() if CONVERSATION_ID_RE.match(line.strip()))
+    return len(_parse_conversation_ids(out))
 
 
 def _parse_agy_print_output(raw_out: str) -> dict[str, Any] | None:
@@ -886,6 +962,14 @@ def _terminate_process_group(proc: subprocess.Popen[str], *, grace_s: float = 3.
         proc.wait(timeout=2.0)
     except subprocess.TimeoutExpired:
         pass
+
+
+def _cleanup_orphaned_conversation(parsed: dict[str, Any] | None) -> None:
+    if not isinstance(parsed, dict):
+        return
+    conv_id = str(parsed.get("conversation_id") or "").strip()
+    if conv_id and CONVERSATION_ID_RE.match(conv_id):
+        _run_quick(["agy", "conversations", "clean", "-y", conv_id], timeout=10.0)
 
 
 def _record_welcome_failure(wpath: pathlib.Path, prev_attempts: int, err_text: str) -> dict[str, Any]:
@@ -1045,6 +1129,21 @@ def cmd_seed_agy(args: argparse.Namespace) -> int:
     cwd = opts.working_directory if pathlib.Path(opts.working_directory).is_dir() else None
 
     proc: subprocess.Popen[str] | None = None
+    cancelled_sig: list[int] = []
+    prev_handlers: dict[int, Any] = {}
+
+    def _on_cancel_signal(signum: int, _frame: Any) -> None:
+        cancelled_sig.append(signum)
+        if proc is not None:
+            _terminate_process_group(proc, grace_s=2.0)
+
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        try:
+            prev_handlers[sig] = signal.getsignal(sig)
+            signal.signal(sig, _on_cancel_signal)
+        except ValueError:
+            pass
+
     try:
         proc = subprocess.Popen(
             cmd,
@@ -1070,14 +1169,26 @@ def cmd_seed_agy(args: argparse.Namespace) -> int:
         fail_payload = _record_welcome_failure(wpath, prev_attempts, str(exc))
         print(json.dumps({"seeded": False, "error": str(exc), **fail_payload}))
         return 1
+    finally:
+        for sig, handler in prev_handlers.items():
+            try:
+                signal.signal(sig, handler)
+            except ValueError:
+                pass
+
+    if cancelled_sig:
+        print(json.dumps({"seeded": False, "cancelled": True, "signal": cancelled_sig[0]}))
+        return 128 + cancelled_sig[0]
+
+    parsed = _parse_agy_print_output(stdout_text or "")
 
     if returncode != 0:
+        _cleanup_orphaned_conversation(parsed)
         err_text = (stderr_text or stdout_text or f"agy exited {returncode}").strip()[:300]
         fail_payload = _record_welcome_failure(wpath, prev_attempts, err_text)
         print(json.dumps({"seeded": False, "returncode": returncode, "error": err_text, **fail_payload}))
         return 1
 
-    parsed = _parse_agy_print_output(stdout_text or "")
     if not isinstance(parsed, dict):
         err_text = "agy print output did not contain a valid JSON envelope"
         fail_payload = _record_welcome_failure(wpath, prev_attempts, err_text)
@@ -1086,6 +1197,7 @@ def cmd_seed_agy(args: argparse.Namespace) -> int:
 
     envelope_status = str(parsed.get("status") or "").strip().upper()
     if envelope_status and envelope_status != "SUCCESS":
+        _cleanup_orphaned_conversation(parsed)
         err_detail = str(parsed.get("error") or f"unexpected agy status: {envelope_status}").strip()[:300]
         fail_payload = _record_welcome_failure(wpath, prev_attempts, err_detail)
         print(json.dumps({"seeded": False, "error": err_detail, "agy_status": envelope_status, **fail_payload}))
@@ -1093,6 +1205,7 @@ def cmd_seed_agy(args: argparse.Namespace) -> int:
 
     response_text = str(parsed.get("response") or parsed.get("text") or parsed.get("output") or "").strip()
     if not response_text:
+        _cleanup_orphaned_conversation(parsed)
         err_text = "agy welcome seed returned an empty response"
         fail_payload = _record_welcome_failure(wpath, prev_attempts, err_text)
         print(json.dumps({"seeded": False, "error": err_text, **fail_payload}))
@@ -1135,6 +1248,24 @@ def cmd_complete(args: argparse.Namespace) -> int:
     }
     write_json_atomic(mpath, payload, mode=0o644)
     print(json.dumps({"completed": True, "marker_path": str(mpath), **payload}, indent=2))
+    return 0
+
+
+def cmd_sync_instructions(_args: argparse.Namespace) -> int:
+    opts = _load_runtime_options()
+    paths = RuntimePaths(data_dir=_data_dir())
+    sync_agent_instructions(opts, paths)
+    print(
+        json.dumps(
+            {
+                "synced": True,
+                "working_directory": opts.working_directory,
+                "agy_gemini_md": str(paths.gemini_state / "GEMINI.md"),
+                "pi_agents_md": str(paths.pi_state / "agent" / "AGENTS.md"),
+            },
+            indent=2,
+        )
+    )
     return 0
 
 
@@ -1218,6 +1349,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_done = sub.add_parser("complete", help="Mark first-run onboarding complete")
     p_done.add_argument("--notes", default="", help="Optional summary note")
     p_done.set_defaults(func=cmd_complete)
+
+    p_sync = sub.add_parser("sync-instructions", help="Re-sync AGENTS.user.md into GEMINI.md and AGENTS.md")
+    p_sync.set_defaults(func=cmd_sync_instructions)
 
     p_seed = sub.add_parser("seed-agy", help="Seed an initial Antigravity welcome & audit conversation")
     p_seed.add_argument("--force", action="store_true", help="Seed even if onboarding markers or conversations exist")

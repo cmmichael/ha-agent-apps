@@ -76,6 +76,11 @@
 
     * { box-sizing: border-box; }
 
+    :is(button, a, input, select):focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
     html, body {
       margin: 0;
       padding: 0;
@@ -607,6 +612,10 @@
       text-align: left;
     }
 
+    html[data-theme="light"] .setup-drawer {
+      background: var(--surface-subtle);
+    }
+
     .setup-drawer.open {
       display: block;
     }
@@ -895,8 +904,9 @@
     .stats-strip {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 1px;
       border-top: 1px solid var(--border);
-      background: var(--surface-subtle);
+      background: var(--border);
     }
 
     .stats-strip.hidden {
@@ -905,14 +915,10 @@
 
     .stat-cell {
       padding: 16px 22px;
-      border-right: 1px solid var(--border);
+      background: var(--surface-subtle);
       display: flex;
       flex-direction: column;
       gap: 3px;
-    }
-
-    .stat-cell:last-child {
-      border-right: 0;
     }
 
     .stat-label {
@@ -1290,6 +1296,223 @@
       border-color: var(--warn-border);
     }
 
+    .pi-status-mini.err {
+      color: var(--err);
+      background: var(--err-soft);
+      border-color: var(--err-border);
+    }
+
+    .pi-header-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .pi-auth-banner {
+      display: none;
+      padding: 12px 24px;
+      border-top: 1px solid var(--border);
+      background: var(--warn-soft);
+      color: var(--text-secondary);
+      font-size: 12.5px;
+      line-height: 1.45;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+    }
+
+    .pi-auth-banner.show {
+      display: flex;
+    }
+
+    .pi-auth-banner code {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--text);
+    }
+
+    .pi-auth-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    /* ── Global Error Banner (always visible signed in or signed out) ─ */
+    .global-error-banner {
+      display: none;
+      padding: 12px 16px;
+      border-radius: 12px;
+      background: var(--err-soft);
+      border: 1px solid var(--err-border);
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.45;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .global-error-banner.show {
+      display: flex;
+    }
+
+    /* ── Companion Tools Card (Browser & HA MCP) ─────────────────────── */
+    .tools-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      box-shadow: var(--card-shadow);
+      overflow: hidden;
+    }
+
+    .tools-row {
+      padding: 16px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px 20px;
+      flex-wrap: wrap;
+    }
+
+    .tools-row + .tools-row {
+      border-top: 1px solid var(--border);
+    }
+
+    .tool-info {
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+      min-width: 0;
+      flex: 1 1 240px;
+    }
+
+    .tool-title-row {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      flex-wrap: wrap;
+    }
+
+    .tool-title {
+      font-size: 14px;
+      font-weight: 650;
+      color: var(--text);
+    }
+
+    .tool-desc {
+      font-size: 12.5px;
+      color: var(--muted);
+      line-height: 1.4;
+    }
+
+    .tool-desc code {
+      font-family: var(--mono);
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    .tool-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    /* ── Disabled PI WEB Pane Placeholder ────────────────────────────── */
+    .disabled-pane {
+      display: none;
+      height: 100%;
+      width: 100%;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      background: var(--bg);
+    }
+
+    .disabled-pane.show {
+      display: flex;
+    }
+
+    .disabled-pane-card {
+      max-width: 420px;
+      text-align: center;
+      padding: 28px 26px;
+      border-radius: 16px;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      box-shadow: var(--card-shadow);
+    }
+
+    .disabled-pane-card h2 {
+      margin: 0 0 8px;
+      font-size: 18px;
+      font-weight: 700;
+    }
+
+    .disabled-pane-card p {
+      margin: 0 0 18px;
+      font-size: 13.5px;
+      line-height: 1.5;
+      color: var(--muted);
+    }
+
+    /* ── Logs & Diagnostics Modal ────────────────────────────────────── */
+    .logs-card {
+      width: 100%;
+      max-width: 820px;
+      max-height: 86vh;
+      border-radius: 16px;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .logs-toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--border);
+      background: var(--surface-subtle);
+    }
+
+    .logs-toolbar-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .logs-pre {
+      margin: 0;
+      padding: 16px 20px;
+      flex: 1 1 auto;
+      min-height: 280px;
+      max-height: 58vh;
+      overflow: auto;
+      background: #070b12;
+      color: #cbd5e1;
+      font-family: var(--mono);
+      font-size: 12px;
+      line-height: 1.55;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+
+    html[data-theme="light"] .logs-pre {
+      background: #0f172a;
+      color: #e2e8f0;
+    }
+
     .tab-pi-icon {
       width: 13px;
       height: 13px;
@@ -1301,7 +1524,8 @@
       color: var(--muted);
     }
 
-    .icon-btn.reset-btn svg {
+    .icon-btn.reset-btn svg,
+    .icon-btn.logs-btn svg {
       width: 13px;
       height: 13px;
       flex-shrink: 0;
@@ -1313,7 +1537,8 @@
       border-color: var(--err-border);
     }
 
-    .icon-btn.reset-btn.confirming {
+    .icon-btn.reset-btn.confirming,
+    .icon-btn.confirming {
       color: var(--err);
       background: var(--err-soft);
       border-color: var(--err-border);
@@ -1358,12 +1583,16 @@
 
     /* ── Responsive ────────────────────────────────────────────────── */
     @media (max-width: 680px) {
-      .topbar { padding: 0 10px; gap: 6px; }
+      .topbar { padding: 0 8px; gap: 6px; }
       .brand-name, .host-tag, .hide-mobile { display: none; }
       .icon-btn.reset-btn .reset-label-idle,
-      .icon-btn.settings-btn .settings-label { display: none; }
+      .icon-btn.settings-btn .settings-label,
+      .icon-btn.logs-btn .logs-label { display: none; }
       .icon-btn.reset-btn:not(.confirming),
-      .icon-btn.settings-btn { width: 30px; padding: 0; justify-content: center; }
+      .icon-btn.settings-btn,
+      .icon-btn.logs-btn { width: 30px; padding: 0; justify-content: center; }
+      .tabs { overflow-x: auto; scrollbar-width: none; max-width: calc(100vw - 170px); }
+      .tabs::-webkit-scrollbar { display: none; }
       .tab { padding: 5px 8px; font-size: 12px; gap: 5px; }
       .agy-panel { padding: 18px 12px 24px; }
       .hero-body { padding: 34px 20px 28px; }
@@ -1371,9 +1600,7 @@
       .hero-signin-btn { width: 100%; }
       .connected-header { padding: 20px 18px 18px; }
       .stats-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-      .stat-cell { padding: 14px 16px; border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); }
-      .stat-cell:nth-child(2n) { border-right: 0; }
-      .stat-cell:nth-last-child(-n+2) { border-bottom: 0; }
+      .stat-cell { padding: 14px 16px; }
       .preset-row { padding: 14px 18px; }
       .preset-segmented { width: 100%; }
       .preset-btn { flex: 1 1 0; justify-content: center; padding: 0 8px; }
@@ -1383,7 +1610,10 @@
       .action-group .btn-secondary,
       .action-group .btn-signout { flex: 1 1 auto; }
       .pi-header { padding: 16px 18px; }
-      .pi-header .btn-secondary { width: 100%; }
+      .pi-header-actions { width: 100%; }
+      .pi-header-actions .btn-secondary { flex: 1 1 auto; }
+      .pi-auth-banner { padding: 12px 18px; }
+      .tools-row { padding: 14px 18px; }
       .reset-notice { margin: 0 18px 20px; }
       .setup-frame-wrap { height: 320px; }
       .inline-banner { margin: 0 18px 14px; }
@@ -1394,6 +1624,20 @@
       .settings-grid { grid-template-columns: 1fr; }
       .settings-foot { flex-direction: column; align-items: stretch; gap: 10px; }
       .settings-foot-right { justify-content: flex-end; }
+    }
+
+    @media (max-width: 430px) {
+      .topbar { padding: 0 8px; gap: 6px; }
+      .brand-logo { width: 24px; height: 24px; }
+      .tab-agy-icon, .tab-pi-icon { display: none; }
+      .tabs { padding: 2px; gap: 1px; max-width: calc(100vw - 134px); }
+      .tab { padding: 4px 7px; font-size: 11px; gap: 4px; }
+      .tab .dot { width: 6px; height: 6px; }
+      .actions { gap: 4px; }
+      #btn-refresh { display: none; }
+      .icon-btn.reset-btn:not(.confirming),
+      .icon-btn.settings-btn,
+      .icon-btn.logs-btn { width: 28px; height: 28px; }
     }
 
     .icon-btn.settings-btn svg {
@@ -1802,7 +2046,7 @@
       </div>
 
       <nav class="tabs" role="tablist" aria-label="Home Agent workspaces">
-        <button class="tab" data-tab="agy" role="tab" aria-selected="false">
+        <button class="tab" id="tab-agy" data-tab="agy" role="tab" aria-selected="false" aria-controls="pane-agy">
           <svg class="tab-agy-icon" viewBox="-2 -2 20 19" fill="none" aria-hidden="true">
             <defs>
               <clipPath id="agy-clip-tab">
@@ -1820,7 +2064,7 @@
           <span>Antigravity</span>
           <span class="dot" id="dot-agy"></span>
         </button>
-        <button class="tab" data-tab="pi" role="tab" aria-selected="false">
+        <button class="tab" id="tab-pi" data-tab="pi" role="tab" aria-selected="false" aria-controls="pane-pi">
           <svg class="tab-pi-icon" viewBox="165 165 470 470" fill="none" aria-hidden="true">
             <path fill="#F09082" d="M165.29 165.29H517.36V400H400V282.65H165.29Z"/>
             <path fill="#4D9ABF" d="M165.29 282.65H282.65V400H400V517.36H282.65V634.72H165.29Z"/>
@@ -1829,13 +2073,20 @@
           <span>PI WEB</span>
           <span class="dot" id="dot-pi"></span>
         </button>
-        <button class="tab" data-tab="terminal" role="tab" aria-selected="false">
+        <button class="tab" id="tab-terminal" data-tab="terminal" role="tab" aria-selected="false" aria-controls="pane-terminal">
           <span class="dot" id="dot-term"></span>
           <span>Terminal</span>
         </button>
       </nav>
 
       <div class="actions">
+        <button class="icon-btn logs-btn" id="btn-logs" type="button" title="View service logs and diagnostics">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polyline points="4 17 10 11 4 5"/>
+            <line x1="12" y1="19" x2="20" y2="19"/>
+          </svg>
+          <span class="logs-label">Logs</span>
+        </button>
         <button class="icon-btn settings-btn" id="btn-settings" type="button" title="Configure Home Agent settings">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <circle cx="12" cy="12" r="3"/>
@@ -1850,15 +2101,20 @@
           </svg>
           <span class="reset-label-idle" id="btn-reset-all-label">Reset all</span>
         </button>
-        <button class="icon-btn hide-mobile" id="btn-popout" title="Open active workspace in a new tab">Pop out ↗</button>
-        <button class="icon-btn square" id="btn-refresh" title="Refresh status" aria-label="Refresh status">↻</button>
+        <button class="icon-btn hide-mobile" id="btn-popout" type="button" title="Open active workspace in a new tab">Pop out ↗</button>
+        <button class="icon-btn square" id="btn-refresh" type="button" title="Refresh status" aria-label="Refresh status">↻</button>
       </div>
     </header>
 
     <main class="viewport">
-      <section class="pane" id="pane-agy">
+      <section class="pane" id="pane-agy" role="tabpanel" aria-labelledby="tab-agy">
         <div class="agy-panel">
           <div class="agy-stage">
+
+            <div class="global-error-banner" id="agy-error-banner" role="alert">
+              <span id="agy-error-text"></span>
+              <button class="icon-btn square" id="btn-error-dismiss" type="button" aria-label="Dismiss error">✕</button>
+            </div>
 
             <!-- ── Signed-Out Hero Experience ─────────────────────── -->
             <div class="surface-card" id="agy-signed-out-view">
@@ -1921,7 +2177,7 @@
 
               <div class="reset-notice" id="agy-reset-notice">
                 Reset complete — signed out and cleared saved conversations, auth, and Home Agent state while keeping
-                <code>/homeassistant</code> files, custom <code>AGENTS.user.md</code>, and <code>public-hygiene-denylist.txt</code>.
+                <code>/homeassistant</code> files, Web UI settings, custom <code>AGENTS.user.md</code>, and <code>public-hygiene-denylist.txt</code>.
               </div>
 
               <div class="setup-drawer" id="agy-setup-drawer">
@@ -1964,7 +2220,7 @@
                       <span class="avatar-circle" id="agy-avatar">G</span>
                       <span class="user-email" id="agy-account-label">Signed in</span>
                       <span class="meta-sep">·</span>
-                      <button class="device-chip-btn" id="btn-agy-rename-device" type="button" title="Rename device shown in Antigravity Web & Mobile">
+                      <button class="device-chip-btn" id="btn-agy-rename-device" type="button" title="Rename device shown in Antigravity Web &amp; Mobile">
                         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                           <rect x="2" y="3" width="20" height="14" rx="2" ry="2"/>
                           <line x1="8" y1="21" x2="16" y2="21"/>
@@ -2012,10 +2268,6 @@
                 <span id="agy-rename-notice-text"></span>
               </div>
 
-              <div class="inline-banner err" id="agy-error-banner">
-                <span id="agy-error-text"></span>
-              </div>
-
               <div class="stats-strip hidden" id="agy-stats-strip" aria-label="Antigravity live statistics">
                 <!-- Populated dynamically with directly available metrics only -->
               </div>
@@ -2039,6 +2291,15 @@
                   </a>
                   <button class="btn-primary" id="btn-agy-resume" type="button" style="display:none">
                     Start Remote Control
+                  </button>
+                  <button class="btn-primary" id="btn-agy-skip-welcome" type="button" style="display:none">
+                    Skip Audit &amp; Connect Now
+                  </button>
+                  <button class="btn-primary" id="btn-agy-restart" type="button" style="display:none">
+                    Restart Remote Control
+                  </button>
+                  <button class="btn-secondary" id="btn-agy-logs" type="button" style="display:none">
+                    View Logs
                   </button>
                   <a class="btn-secondary" id="btn-open-hub" style="display:none" target="_blank" rel="noopener noreferrer">
                     Open Local Hub ↗
@@ -2083,10 +2344,51 @@
                     <div class="pi-desc">Self-hosted multi-session web workspace for Pi Coding Agent.</div>
                   </div>
                 </div>
-                <button class="btn-secondary" id="btn-switch-pi" type="button">Open PI WEB →</button>
+                <div class="pi-header-actions">
+                  <button class="btn-secondary" id="btn-restart-pi" type="button" style="display:none">Restart PI WEB</button>
+                  <button class="btn-secondary" id="btn-switch-pi" type="button">Open PI WEB →</button>
+                </div>
+              </div>
+              <div class="pi-auth-banner" id="pi-auth-banner">
+                <span>No provider credential detected for Pi yet. Add a Gemini API key in <strong>Settings</strong> or run <code>pi</code> → <code>/login</code> in Terminal, then add <code>/homeassistant</code> in PI WEB.</span>
+                <div class="pi-auth-actions">
+                  <button class="icon-btn" id="btn-pi-auth-settings" type="button">Open Settings</button>
+                  <button class="icon-btn" id="btn-pi-auth-term" type="button">Open Terminal</button>
+                </div>
               </div>
               <div class="stats-strip hidden" id="pi-stats-strip" aria-label="PI WEB live statistics">
                 <!-- Populated dynamically with directly available PI WEB metrics -->
+              </div>
+            </div>
+
+            <!-- ── Companion Tools Card (Browser & HA MCP) ────────── -->
+            <div class="tools-card" id="tools-card">
+              <div class="tools-row">
+                <div class="tool-info">
+                  <div class="tool-title-row">
+                    <span class="tool-title">Headless Browser (Playwright)</span>
+                    <span class="pi-status-mini" id="browser-status-pill">
+                      <span class="dot" id="browser-card-dot"></span>
+                      <span id="browser-status-text">Checking…</span>
+                    </span>
+                  </div>
+                  <div class="tool-desc" id="browser-status-desc">Used by <code>ha-browser</code> for dashboard screenshots, WebGL checks, and layout diffs.</div>
+                </div>
+                <div class="tool-actions">
+                  <button class="icon-btn" id="btn-browser-start" type="button">Start / Test</button>
+                </div>
+              </div>
+              <div class="tools-row">
+                <div class="tool-info">
+                  <div class="tool-title-row">
+                    <span class="tool-title">Home Assistant MCP Server</span>
+                    <span class="pi-status-mini" id="mcp-status-pill">
+                      <span class="dot" id="mcp-card-dot"></span>
+                      <span id="mcp-status-text">Checking…</span>
+                    </span>
+                  </div>
+                  <div class="tool-desc">Runtime-authenticated <code>hass-mcp</code> wired into both Antigravity and Pi.</div>
+                </div>
               </div>
             </div>
 
@@ -2096,18 +2398,25 @@
         </div>
       </section>
 
-      <section class="pane" id="pane-pi">
+      <section class="pane" id="pane-pi" role="tabpanel" aria-labelledby="tab-pi">
+        <div class="disabled-pane" id="pi-disabled-pane">
+          <div class="disabled-pane-card">
+            <h2>PI WEB is disabled</h2>
+            <p>Enable <strong>PI WEB</strong> in Home Agent Settings to launch the self-hosted multi-session Pi Coding Agent workspace.</p>
+            <button class="btn-primary" id="btn-pi-pane-settings" type="button">Open Settings</button>
+          </div>
+        </div>
         <iframe id="frame-pi" title="PI WEB"></iframe>
       </section>
 
-      <section class="pane" id="pane-terminal">
+      <section class="pane" id="pane-terminal" role="tabpanel" aria-labelledby="tab-terminal">
         <iframe id="frame-terminal" title="Home Agent Terminal"></iframe>
       </section>
     </main>
   </div>
 
   <!-- ── Reset All Confirmation Modal ───────────────────────── -->
-  <div class="modal-backdrop" id="reset-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="reset-modal-title">
+  <div class="modal-backdrop" id="reset-confirm-modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="reset-modal-title">
     <div class="modal-card">
       <h2 class="modal-title" id="reset-modal-title">Reset all Home Agent state?</h2>
       <p class="modal-lead">
@@ -2138,8 +2447,36 @@
     </div>
   </div>
 
-  <!-- ── Web UI Settings Modal (zero <input type="password"> to prevent browser autofill) ── -->
-  <div class="modal-backdrop" id="settings-modal" role="dialog" aria-modal="true" aria-labelledby="settings-modal-title">
+  <!-- ── Logs & Diagnostics Modal ───────────────────────────── -->
+  <div class="modal-backdrop" id="logs-modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="logs-modal-title">
+    <div class="logs-card">
+      <div class="settings-head">
+        <div>
+          <h2 id="logs-modal-title">Logs &amp; Diagnostics</h2>
+          <p>Recent redacted output from Home Agent supervisor and managed services.</p>
+        </div>
+        <button class="icon-btn square" id="btn-logs-close" type="button" aria-label="Close logs">✕</button>
+      </div>
+      <div class="logs-toolbar">
+        <div class="logs-toolbar-group">
+          <label class="setting-label" for="logs-service-select">Service</label>
+          <select class="setting-select" id="logs-service-select" style="width:auto; min-width:190px; height:32px;">
+            <option value="supervisor">supervisor</option>
+          </select>
+          <span class="settings-status" id="logs-status-meta"></span>
+        </div>
+        <div class="logs-toolbar-group">
+          <button class="icon-btn" id="btn-logs-restart" type="button" style="display:none">Restart Service</button>
+          <button class="icon-btn" id="btn-logs-copy" type="button">Copy</button>
+          <button class="icon-btn" id="btn-logs-refresh" type="button">Refresh</button>
+        </div>
+      </div>
+      <pre class="logs-pre" id="logs-output">Loading logs…</pre>
+    </div>
+  </div>
+
+  <!-- ── Web UI Settings Modal (zero <input type="password"> on browsers supporting text-security) ── -->
+  <div class="modal-backdrop" id="settings-modal" role="dialog" aria-modal="true" aria-hidden="true" aria-labelledby="settings-modal-title">
     <div class="settings-card">
       <div class="settings-head">
         <div>
@@ -2319,22 +2656,41 @@
 
   <script>
     (function () {
+      const BASE = window.location.pathname.replace(/\/switcher\/?$/, "/").replace(/\/?$/, "/");
+      const apiUrl = (path) => BASE + path.replace(/^\/+/, "");
+
+      // Ensure brand logo resolves cleanly even when opened at /switcher/
+      const brandLogo = document.querySelector(".brand-logo");
+      if (brandLogo && /\/switcher\/?$/.test(window.location.pathname)) {
+        brandLogo.src = apiUrl("assets/home-agent-logo.png");
+      }
+
+      const FAST_POLL_MAX_MS = 300000;
+      const supportsTextSecurity =
+        typeof CSS !== "undefined" &&
+        typeof CSS.supports === "function" &&
+        (CSS.supports("-webkit-text-security", "disc") || CSS.supports("text-security", "disc"));
+
       const state = {
         activeTab: null,
         loaded: { pi: false, terminal: false },
         status: null,
         setupOpen: false,
         fastPollTimer: null,
+        fastPollDeadline: 0,
         logoutConfirmUntil: 0,
         logoutConfirmTimer: null,
+        defaultsConfirmUntil: 0,
+        defaultsConfirmTimer: null,
         resetting: false,
         auditOptTouched: false,
         renameOpen: false,
         renameSaving: false,
         renameNoticeTimer: null,
+        lastFocusedEl: null,
       };
 
-      const tabs = document.querySelectorAll(".tab");
+      const tabs = Array.from(document.querySelectorAll(".tab"));
       const panes = {
         agy: document.getElementById("pane-agy"),
         pi: document.getElementById("pane-pi"),
@@ -2345,6 +2701,7 @@
         terminal: document.getElementById("frame-terminal"),
         setup: document.getElementById("frame-agy-setup"),
       };
+      const piDisabledPane = document.getElementById("pi-disabled-pane");
 
       const signedOutView = document.getElementById("agy-signed-out-view");
       const signedInView = document.getElementById("agy-signed-in-view");
@@ -2356,6 +2713,7 @@
       const chkAutoSeedWelcome = document.getElementById("chk-auto-seed-welcome");
       const errorBanner = document.getElementById("agy-error-banner");
       const errorText = document.getElementById("agy-error-text");
+      const btnErrorDismiss = document.getElementById("btn-error-dismiss");
 
       const btnRenameDevice = document.getElementById("btn-agy-rename-device");
       const renameForm = document.getElementById("agy-rename-form");
@@ -2367,6 +2725,9 @@
       const btnSetupLabel = document.getElementById("btn-agy-setup-label");
       const btnOpenWeb = document.getElementById("btn-agy-open-web");
       const btnResume = document.getElementById("btn-agy-resume");
+      const btnSkipWelcome = document.getElementById("btn-agy-skip-welcome");
+      const btnAgyRestart = document.getElementById("btn-agy-restart");
+      const btnAgyLogs = document.getElementById("btn-agy-logs");
       const btnPause = document.getElementById("btn-agy-pause");
       const btnLogout = document.getElementById("btn-agy-logout");
       const btnLogoutLabel = document.getElementById("btn-agy-logout-label");
@@ -2376,17 +2737,47 @@
       const btnResetCancel = document.getElementById("btn-reset-cancel");
       const btnResetConfirm = document.getElementById("btn-reset-confirm");
       const btnSwitchPi = document.getElementById("btn-switch-pi");
+      const btnRestartPi = document.getElementById("btn-restart-pi");
+      const piAuthBanner = document.getElementById("pi-auth-banner");
+      const btnBrowserStart = document.getElementById("btn-browser-start");
       const statsStrip = document.getElementById("agy-stats-strip");
       const piStatsStrip = document.getElementById("pi-stats-strip");
       const presetButtons = document.querySelectorAll(".preset-btn");
       const presetDesc = document.getElementById("agy-preset-desc");
       const versionFooter = document.getElementById("version-footer");
 
+      // Logs modal elements
+      const logsModal = document.getElementById("logs-modal");
+      const btnLogs = document.getElementById("btn-logs");
+      const btnLogsClose = document.getElementById("btn-logs-close");
+      const logsServiceSelect = document.getElementById("logs-service-select");
+      const logsStatusMeta = document.getElementById("logs-status-meta");
+      const logsOutput = document.getElementById("logs-output");
+      const btnLogsRefresh = document.getElementById("btn-logs-refresh");
+      const btnLogsCopy = document.getElementById("btn-logs-copy");
+      const btnLogsRestart = document.getElementById("btn-logs-restart");
+
       const PRESET_DESCRIPTIONS = {
         "request-review": "Asks before running shell commands, web/MCP tools, or outside-workspace edits.",
         "auto": "Runs safe commands in sandbox; prompts before risky or irreversible host actions.",
         "turbo": "Turbo host default: auto-approves commands, file edits, web, MCP tools & artifacts without prompting.",
       };
+
+      const RESTARTABLE_SERVICES = new Set([
+        "pi-web-server",
+        "pi-web-sessiond",
+        "agy-remote-control",
+        "agy-hub",
+        "ttyd",
+      ]);
+
+      async function readJsonSafe(resp) {
+        try {
+          return await resp.json();
+        } catch (_err) {
+          return {};
+        }
+      }
 
       function setDot(id, level) {
         const el = document.getElementById(id);
@@ -2402,6 +2793,24 @@
         }
         errorText.textContent = msg;
         errorBanner.classList.add("show");
+      }
+
+      function openModalEl(modalEl, focusTarget) {
+        state.lastFocusedEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        modalEl.classList.add("open");
+        modalEl.setAttribute("aria-hidden", "false");
+        if (focusTarget) {
+          requestAnimationFrame(() => focusTarget.focus());
+        }
+      }
+
+      function closeModalEl(modalEl) {
+        modalEl.classList.remove("open");
+        modalEl.setAttribute("aria-hidden", "true");
+        if (state.lastFocusedEl && typeof state.lastFocusedEl.focus === "function") {
+          state.lastFocusedEl.focus();
+          state.lastFocusedEl = null;
+        }
       }
 
       function formatUptime(sec) {
@@ -2426,20 +2835,59 @@
         return local.slice(0, 1).toUpperCase() || "G";
       }
 
+      function updatePiPaneVisibility(piEnabled) {
+        const enabled = piEnabled !== false;
+        piDisabledPane.classList.toggle("show", !enabled);
+        frames.pi.style.display = enabled ? "block" : "none";
+        if (!enabled && state.loaded.pi) {
+          frames.pi.src = "about:blank";
+          state.loaded.pi = false;
+        }
+      }
+
+      function reloadIframe(key) {
+        if (key === "pi") {
+          const piEnabled = state.status?.harnesses?.pi_web?.enabled !== false;
+          if (!piEnabled) {
+            updatePiPaneVisibility(false);
+            return;
+          }
+          if (state.activeTab === "pi") {
+            frames.pi.src = apiUrl("pi/?r=" + Date.now());
+            state.loaded.pi = true;
+          } else {
+            frames.pi.src = "about:blank";
+            state.loaded.pi = false;
+          }
+        } else if (key === "terminal") {
+          if (state.activeTab === "terminal") {
+            frames.terminal.src = apiUrl("terminal/?r=" + Date.now());
+            state.loaded.terminal = true;
+          } else {
+            frames.terminal.src = "about:blank";
+            state.loaded.terminal = false;
+          }
+        }
+      }
+
       function selectTab(name) {
         state.activeTab = name;
         tabs.forEach((btn) => {
           const active = btn.dataset.tab === name;
           btn.classList.toggle("active", active);
           btn.setAttribute("aria-selected", active ? "true" : "false");
+          btn.tabIndex = active ? 0 : -1;
         });
         Object.entries(panes).forEach(([key, pane]) => pane.classList.toggle("active", key === name));
 
-        if (name === "pi" && !state.loaded.pi) {
-          frames.pi.src = "pi/";
+        const piEnabled = state.status?.harnesses?.pi_web?.enabled !== false;
+        updatePiPaneVisibility(piEnabled);
+
+        if (name === "pi" && piEnabled && !state.loaded.pi) {
+          frames.pi.src = apiUrl("pi/");
           state.loaded.pi = true;
         } else if (name === "terminal" && !state.loaded.terminal) {
-          frames.terminal.src = "terminal/";
+          frames.terminal.src = apiUrl("terminal/");
           state.loaded.terminal = true;
         }
       }
@@ -2449,11 +2897,21 @@
           clearInterval(state.fastPollTimer);
           state.fastPollTimer = null;
         }
+        state.fastPollDeadline = 0;
       }
 
-      function startFastPoll() {
+      function startFastPoll(durationMs) {
         stopFastPoll();
-        state.fastPollTimer = setInterval(refresh, 2000);
+        state.fastPollDeadline = Date.now() + (durationMs || FAST_POLL_MAX_MS);
+        state.fastPollTimer = setInterval(() => {
+          if (Date.now() >= state.fastPollDeadline) {
+            stopFastPoll();
+            return;
+          }
+          if (!document.hidden) {
+            refresh();
+          }
+        }, 2000);
       }
 
       function openSetupDrawer() {
@@ -2462,8 +2920,8 @@
         resetNotice.classList.remove("show");
         signedOutView.classList.add("setup-active");
         setupDrawer.classList.add("open");
-        frames.setup.src = "terminal/?setup=" + Date.now();
-        startFastPoll();
+        frames.setup.src = apiUrl("terminal/?setup=" + Date.now());
+        startFastPoll(FAST_POLL_MAX_MS);
       }
 
       function hideSetupDrawer(showSuccessNotice) {
@@ -2487,15 +2945,24 @@
         btnLogoutLabel.textContent = "Sign out";
       }
 
+      function resetDefaultsConfirm() {
+        state.defaultsConfirmUntil = 0;
+        if (state.defaultsConfirmTimer) {
+          clearTimeout(state.defaultsConfirmTimer);
+          state.defaultsConfirmTimer = null;
+        }
+        btnSettingsDefaults.classList.remove("confirming");
+        btnSettingsDefaults.textContent = "Reset defaults";
+      }
+
       function openResetModal() {
         if (state.resetting) return;
-        resetModal.classList.add("open");
-        btnResetCancel.focus();
+        openModalEl(resetModal, btnResetCancel);
       }
 
       function closeResetModal() {
         if (state.resetting) return;
-        resetModal.classList.remove("open");
+        closeModalEl(resetModal);
       }
 
       function showRenameNotice(msg) {
@@ -2552,12 +3019,12 @@
         btnRenameCancel.disabled = true;
         btnRenameSave.textContent = "Saving…";
         try {
-          const resp = await fetch("api/settings", {
+          const resp = await fetch(apiUrl("api/settings"), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ agy_remote_name: nextName }),
           });
-          const data = await resp.json();
+          const data = await readJsonSafe(resp);
           if (!resp.ok || !data.ok) {
             showError(data.error || "Could not update device name.");
             return;
@@ -2566,10 +3033,13 @@
             renderStatus(data.status);
           }
           const finalName = (data.status?.hostname || nextName || defaultHost).trim();
+          const rcLive = data.status?.harnesses?.antigravity?.remote_control_state === "running";
           state.renameOpen = false;
           renameForm.classList.remove("open");
           showRenameNotice(
-            'Device name set to "' + finalName + '" — Remote Control reconnected with the new name.'
+            rcLive
+              ? 'Device name set to "' + finalName + '" — Remote Control reconnected with the new name.'
+              : 'Device name set to "' + finalName + '" — will apply when Remote Control starts.'
           );
         } catch (err) {
           console.error("Failed to rename Antigravity device", err);
@@ -2590,7 +3060,7 @@
         const prevLabel = btnSetupLabel.textContent;
         btnSetupLabel.textContent = "Starting setup…";
         try {
-          const resp = await fetch("api/agy/setup", {
+          const resp = await fetch(apiUrl("api/agy/setup"), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
@@ -2598,20 +3068,23 @@
               auto_seed_welcome: Boolean(chkAutoSeedWelcome.checked),
             }),
           });
-          const data = await resp.json();
+          const data = await readJsonSafe(resp);
+          if (!resp.ok || !data.ok) {
+            showError(data.error || "Could not start Antigravity setup.");
+            return;
+          }
           if (data.status) {
             renderStatus(data.status);
           }
           if (data.already_signed_in && !forceLogin) {
             hideSetupDrawer(true);
-            startFastPoll();
-            setTimeout(stopFastPoll, 15000);
+            startFastPoll(20000);
           } else {
             openSetupDrawer();
           }
         } catch (err) {
           console.error("Antigravity setup request failed", err);
-          openSetupDrawer();
+          showError("Could not reach Home Agent to start Antigravity setup.");
         } finally {
           btnSetup.disabled = false;
           btnSetupLabel.textContent = prevLabel;
@@ -2623,14 +3096,21 @@
         btnPause.disabled = true;
         btnResume.disabled = true;
         try {
-          const resp = await fetch("api/agy/remote-control", {
+          const resp = await fetch(apiUrl("api/agy/remote-control"), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ enabled: Boolean(enabled) }),
           });
-          const data = await resp.json();
+          const data = await readJsonSafe(resp);
+          if (!resp.ok || !data.ok) {
+            showError(data.error || "Could not update Remote Control state.");
+            return;
+          }
           if (data.status) {
             renderStatus(data.status);
+          }
+          if (enabled) {
+            startFastPoll(25000);
           }
         } catch (err) {
           console.error("Failed to toggle Remote Control", err);
@@ -2638,6 +3118,103 @@
         } finally {
           btnPause.disabled = false;
           btnResume.disabled = false;
+        }
+      }
+
+      async function skipWelcomeAudit() {
+        showError("");
+        btnSkipWelcome.disabled = true;
+        const prevText = btnSkipWelcome.textContent;
+        btnSkipWelcome.textContent = "Connecting…";
+        try {
+          const resp = await fetch(apiUrl("api/agy/skip-welcome"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({}),
+          });
+          const data = await readJsonSafe(resp);
+          if (!resp.ok || !data.ok) {
+            showError(data.error || "Could not skip welcome audit.");
+            return;
+          }
+          if (data.status) {
+            renderStatus(data.status);
+          }
+          startFastPoll(15000);
+        } catch (err) {
+          console.error("Failed to skip welcome audit", err);
+          showError("Could not reach Home Agent to skip welcome audit.");
+        } finally {
+          btnSkipWelcome.disabled = false;
+          btnSkipWelcome.textContent = prevText;
+        }
+      }
+
+      async function restartService(serviceName, triggerBtn) {
+        showError("");
+        const prevText = triggerBtn ? triggerBtn.textContent : "";
+        if (triggerBtn) {
+          triggerBtn.disabled = true;
+          triggerBtn.textContent = "Restarting…";
+        }
+        try {
+          const resp = await fetch(apiUrl("api/services/restart"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ service: serviceName }),
+          });
+          const data = await readJsonSafe(resp);
+          if (!resp.ok || !data.ok) {
+            showError(data.error || "Could not restart " + serviceName + ".");
+            return;
+          }
+          if (data.status) {
+            renderStatus(data.status);
+          }
+          if (serviceName === "pi-web" || serviceName === "pi-web-server" || serviceName === "pi-web-sessiond") {
+            reloadIframe("pi");
+          } else if (serviceName === "ttyd") {
+            reloadIframe("terminal");
+          }
+          startFastPoll(15000);
+          if (logsModal.classList.contains("open")) {
+            loadLogs();
+          }
+        } catch (err) {
+          console.error("Failed to restart service", serviceName, err);
+          showError("Could not reach Home Agent to restart " + serviceName + ".");
+        } finally {
+          if (triggerBtn) {
+            triggerBtn.disabled = false;
+            triggerBtn.textContent = prevText;
+          }
+        }
+      }
+
+      async function startCompanionBrowser() {
+        showError("");
+        btnBrowserStart.disabled = true;
+        const prevText = btnBrowserStart.textContent;
+        btnBrowserStart.textContent = "Starting…";
+        try {
+          const resp = await fetch(apiUrl("api/browser/start"), {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({}),
+          });
+          const data = await readJsonSafe(resp);
+          if (data.status) {
+            renderStatus(data.status);
+          }
+          if (!resp.ok || !data.ok) {
+            showError(data.error || "Playwright Browser is not reachable yet.");
+          }
+        } catch (err) {
+          console.error("Failed to start companion browser", err);
+          showError("Could not reach Home Agent to start Playwright Browser.");
+        } finally {
+          btnBrowserStart.disabled = false;
+          btnBrowserStart.textContent = prevText;
         }
       }
 
@@ -2656,18 +3233,19 @@
         btnLogout.disabled = true;
         btnLogoutLabel.textContent = "Signing out…";
         try {
-          const resp = await fetch("api/agy/logout", {
+          const resp = await fetch(apiUrl("api/agy/logout"), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({}),
           });
-          const data = await resp.json();
+          const data = await readJsonSafe(resp);
           state.auditOptTouched = false;
+          closeDeviceRename();
           if (data.status) {
             renderStatus(data.status);
           }
-          if (!data.ok && data.error) {
-            showError("Sign-out failed: " + data.error);
+          if (!resp.ok || (!data.ok && data.error)) {
+            showError("Sign-out failed: " + (data.error || ("HTTP " + resp.status)));
           } else {
             doneNotice.classList.remove("show");
           }
@@ -2690,28 +3268,31 @@
         btnResetAllLabel.textContent = "Resetting…";
         btnResetConfirm.textContent = "Resetting…";
         try {
-          const resp = await fetch("api/reset", {
+          const resp = await fetch(apiUrl("api/reset"), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ full_purge: true }),
           });
-          const data = await resp.json();
-          resetModal.classList.remove("open");
+          const data = await readJsonSafe(resp);
+          closeModalEl(resetModal);
           hideSetupDrawer(false);
+          closeDeviceRename();
           doneNotice.classList.remove("show");
           state.auditOptTouched = false;
           if (data.status) {
             renderStatus(data.status);
           }
+          reloadIframe("pi");
+          reloadIframe("terminal");
           selectTab("agy");
-          if (!data.ok && data.error) {
-            showError("Reset completed with warning: " + data.error);
+          if (!resp.ok || (!data.ok && data.error)) {
+            showError("Reset completed with warning: " + (data.error || ("HTTP " + resp.status)));
           } else {
             resetNotice.classList.add("show");
           }
         } catch (err) {
           console.error("Reset onboarding failed", err);
-          resetModal.classList.remove("open");
+          closeModalEl(resetModal);
           showError("Could not reach Home Agent to reset state.");
         } finally {
           state.resetting = false;
@@ -2806,6 +3387,7 @@
 
       function renderPiStats(pi) {
         const stats = pi.stats || {};
+        const piFailed = Boolean(pi.enabled) && (pi.server === "failed" || pi.sessiond === "failed");
         const piRunning = Boolean(pi.enabled) && pi.server === "running" && pi.sessiond === "running";
         const pill = document.getElementById("pi-status-pill");
         const pillText = document.getElementById("pi-status-text");
@@ -2814,14 +3396,22 @@
           pill.className = "pi-status-mini";
           pillText.textContent = "Disabled";
           btnSwitchPi.disabled = true;
+          btnRestartPi.style.display = "none";
+          piAuthBanner.classList.remove("show");
           renderStatCells(piStatsStrip, []);
           return;
         }
 
         btnSwitchPi.disabled = false;
+        btnRestartPi.style.display = piFailed ? "inline-flex" : "none";
+        piAuthBanner.classList.toggle("show", pi.auth_ready === false);
+
         if (piRunning) {
           pill.className = "pi-status-mini ok";
           pillText.textContent = "Running";
+        } else if (piFailed) {
+          pill.className = "pi-status-mini err";
+          pillText.textContent = "Failed";
         } else {
           pill.className = "pi-status-mini warn";
           pillText.textContent = "Starting…";
@@ -2882,6 +3472,63 @@
         renderStatCells(piStatsStrip, items);
       }
 
+      function renderCompanionTools(data) {
+        const browser = data.browser || {};
+        const bState = String(browser.state || "unknown");
+        const bPill = document.getElementById("browser-status-pill");
+        const bText = document.getElementById("browser-status-text");
+        const bDesc = document.getElementById("browser-status-desc");
+
+        if (bState === "ready") {
+          bPill.className = "pi-status-mini ok";
+          setDot("browser-card-dot", "ok");
+          bText.textContent = "Ready";
+          btnBrowserStart.textContent = "Retest";
+          btnBrowserStart.style.display = "inline-flex";
+          const ver = browser.version ? " (" + browser.version + ")" : "";
+          bDesc.textContent = "Connected to companion Playwright Browser" + ver + " for screenshots, WebGL checks, and layout diffs.";
+        } else if (bState === "stopped") {
+          bPill.className = "pi-status-mini warn";
+          setDot("browser-card-dot", "warn");
+          bText.textContent = "Stopped (on demand)";
+          btnBrowserStart.textContent = "Start Browser";
+          btnBrowserStart.style.display = "inline-flex";
+          bDesc.textContent = "Companion Playwright Browser is installed and starts automatically when ha-browser runs.";
+        } else if (bState === "not_installed") {
+          bPill.className = "pi-status-mini";
+          setDot("browser-card-dot", "");
+          bText.textContent = "Not installed";
+          btnBrowserStart.style.display = "none";
+          bDesc.textContent = "Optional: install the Playwright Browser app from this repository to enable ha-browser screenshots & WebGL tests.";
+        } else if (bState === "unreachable") {
+          bPill.className = "pi-status-mini err";
+          setDot("browser-card-dot", "err");
+          bText.textContent = "Unreachable";
+          btnBrowserStart.textContent = "Retry";
+          btnBrowserStart.style.display = "inline-flex";
+          bDesc.textContent = "Configured CDP endpoint did not respond to /json/version.";
+        } else {
+          bPill.className = "pi-status-mini";
+          setDot("browser-card-dot", "");
+          bText.textContent = "Checking…";
+          btnBrowserStart.textContent = "Start / Test";
+          btnBrowserStart.style.display = "inline-flex";
+        }
+
+        const mcpEnabled = data.ha_mcp_enabled !== false;
+        const mPill = document.getElementById("mcp-status-pill");
+        const mText = document.getElementById("mcp-status-text");
+        if (mcpEnabled) {
+          mPill.className = "pi-status-mini ok";
+          setDot("mcp-card-dot", "ok");
+          mText.textContent = "Enabled";
+        } else {
+          mPill.className = "pi-status-mini";
+          setDot("mcp-card-dot", "");
+          mText.textContent = "Disabled";
+        }
+      }
+
       function renderStatus(data) {
         state.status = data;
         document.documentElement.setAttribute("data-theme", data.theme === "light" ? "light" : "dark");
@@ -2892,27 +3539,37 @@
         const agy = data.harnesses?.antigravity || {};
         const term = data.harnesses?.terminal || {};
 
-        const piLevel = !pi.enabled ? "" : (pi.server === "running" && pi.sessiond === "running" ? "ok" : "warn");
+        const piFailed = Boolean(pi.enabled) && (pi.server === "failed" || pi.sessiond === "failed");
+        const piRunning = Boolean(pi.enabled) && pi.server === "running" && pi.sessiond === "running";
+        const piLevel = !pi.enabled ? "" : (piRunning ? "ok" : (piFailed ? "err" : "warn"));
         setDot("dot-pi", piLevel);
         setDot("pi-card-dot", piLevel);
 
         const signedIn = Boolean(agy.signed_in);
-        const isRunning = signedIn && agy.remote_control_state === "running";
+        const rcState = String(agy.remote_control_state || "disabled");
+        const isRunning = signedIn && rcState === "running";
+        const isSeeding = signedIn && rcState === "seeding_welcome";
+        const isFailed = signedIn && rcState === "failed";
+
         let agyLevel = "";
         if (isRunning) agyLevel = "ok";
+        else if (rcState === "failed") agyLevel = "err";
         else if (
-          agy.remote_control_state === "awaiting_login" ||
-          agy.remote_control_state === "seeding_welcome" ||
-          agy.remote_control_state === "restarting" ||
+          rcState === "awaiting_login" ||
+          rcState === "seeding_welcome" ||
+          rcState === "restarting" ||
           signedIn
         ) agyLevel = "warn";
-        else if (agy.remote_control_state === "failed") agyLevel = "err";
         setDot("dot-agy", agyLevel);
         setDot("agy-card-dot", agyLevel);
-        setDot("dot-term", term.state === "running" ? "ok" : "warn");
+        setDot("dot-term", term.state === "running" ? "ok" : (term.state === "failed" ? "err" : "warn"));
 
-        if (state.setupOpen && isRunning) {
+        // Close embedded login drawer immediately once Google sign-in succeeds
+        if (state.setupOpen && signedIn) {
           hideSetupDrawer(true);
+          if (!isRunning) {
+            startFastPoll(60000);
+          }
         }
 
         signedOutView.classList.toggle("view-hidden", signedIn);
@@ -2928,10 +3585,10 @@
           if (isRunning) {
             pill.className = "status-badge ok";
             pillText.textContent = "Connected & Live";
-          } else if (agy.remote_control_state === "seeding_welcome") {
+          } else if (isSeeding) {
             pill.className = "status-badge warn";
             pillText.textContent = "Preparing welcome audit…";
-          } else if (agy.remote_control_state === "failed") {
+          } else if (isFailed) {
             pill.className = "status-badge err";
             pillText.textContent = "Remote Control failed";
           } else if (agy.remote_control_enabled) {
@@ -2944,7 +3601,7 @@
 
           const account = (agy.account || "").trim();
           const method = (agy.auth_method || "").trim();
-          const defaultHost = (status.default_hostname || "homeassistant").trim();
+          const defaultHost = (data.default_hostname || "homeassistant").trim();
           document.getElementById("agy-avatar").textContent = initialsFromAccount(account || method);
           document.getElementById("agy-account-label").textContent = account || (method ? "Signed in (" + method + ")" : "Google Account");
           document.getElementById("agy-hostname-inline").textContent = hostname;
@@ -2957,18 +3614,22 @@
           const activeConvs = agy.stats?.conversations_active;
           document.getElementById("connected-emblem").classList.toggle(
             "busy",
-            agy.remote_control_state === "seeding_welcome" ||
+            isSeeding ||
               (typeof activeTurns === "number" && activeTurns > 0) ||
               (typeof activeConvs === "number" && activeConvs > 0)
           );
 
+          // Mutually exclusive primary/secondary action buttons per state
           btnOpenWeb.style.display = isRunning ? "inline-flex" : "none";
-          btnResume.style.display = isRunning ? "none" : "inline-flex";
+          btnSkipWelcome.style.display = isSeeding ? "inline-flex" : "none";
+          btnAgyRestart.style.display = isFailed ? "inline-flex" : "none";
+          btnAgyLogs.style.display = isFailed ? "inline-flex" : "none";
+          btnResume.style.display = !agy.remote_control_enabled ? "inline-flex" : "none";
           btnPause.style.display = agy.remote_control_enabled ? "inline-flex" : "none";
 
           const hubBtn = document.getElementById("btn-open-hub");
           if (agy.hub_enabled && agy.hub_ready) {
-            hubBtn.href = "agy-hub-launch";
+            hubBtn.href = apiUrl("agy-hub-launch");
             hubBtn.style.display = "inline-flex";
           } else {
             hubBtn.style.display = "none";
@@ -2978,9 +3639,12 @@
           renderPreset(agy.permission_preset || "turbo");
         } else {
           resetLogoutConfirm();
+          closeDeviceRename();
         }
 
         renderPiStats(pi);
+        updatePiPaneVisibility(pi.enabled);
+        renderCompanionTools(data);
 
         const appVer = (data.app_version || "").trim();
         const verParts = ["Home Agent" + (appVer ? (appVer === "dev" ? " dev" : " v" + appVer.replace(/^v/, "")) : "")];
@@ -3011,16 +3675,18 @@
         showError("");
         presetButtons.forEach((btn) => { btn.disabled = true; });
         try {
-          const resp = await fetch("api/agy/permission-preset", {
+          const resp = await fetch(apiUrl("api/agy/permission-preset"), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ preset }),
           });
-          const data = await resp.json();
+          const data = await readJsonSafe(resp);
+          if (!resp.ok || !data.ok) {
+            showError("Could not change host preset: " + (data.error || ("HTTP " + resp.status)));
+            return;
+          }
           if (data.status) {
             renderStatus(data.status);
-          } else if (data.error) {
-            showError("Could not change host preset: " + data.error);
           }
         } catch (err) {
           console.error("Failed to update host permission preset", err);
@@ -3030,6 +3696,58 @@
         }
       }
 
+      // ── Logs & Diagnostics Modal ────────────────────────────────────
+      async function loadLogs(serviceOverride) {
+        const target = serviceOverride || logsServiceSelect.value || "supervisor";
+        logsStatusMeta.textContent = "Loading…";
+        try {
+          const resp = await fetch(apiUrl("api/logs?service=" + encodeURIComponent(target) + "&limit=180"), {
+            cache: "no-store",
+          });
+          const data = await readJsonSafe(resp);
+          if (Array.isArray(data.available) && data.available.length > 0) {
+            const currentVal = data.service || target;
+            logsServiceSelect.innerHTML = "";
+            for (const name of data.available) {
+              const opt = document.createElement("option");
+              opt.value = name;
+              opt.textContent = name;
+              if (name === currentVal) opt.selected = true;
+              logsServiceSelect.appendChild(opt);
+            }
+          }
+          const activeSvc = logsServiceSelect.value || "supervisor";
+          btnLogsRestart.style.display = RESTARTABLE_SERVICES.has(activeSvc) ? "inline-flex" : "none";
+
+          if (!resp.ok || !data.ok) {
+            logsOutput.textContent = data.error || ("Failed to load logs (HTTP " + resp.status + ")");
+            logsStatusMeta.textContent = "Error";
+            return;
+          }
+          const lines = Array.isArray(data.lines) ? data.lines : [];
+          logsOutput.textContent = lines.length > 0 ? lines.join("\n") : "(No recent log lines for " + activeSvc + " yet.)";
+          logsOutput.scrollTop = logsOutput.scrollHeight;
+          const metaParts = [lines.length + " line" + (lines.length === 1 ? "" : "s")];
+          if (data.state) metaParts.push(data.state);
+          if (typeof data.last_exit_code === "number") metaParts.push("last exit " + data.last_exit_code);
+          logsStatusMeta.textContent = metaParts.join(" · ");
+        } catch (err) {
+          console.error("Failed to load logs", err);
+          logsOutput.textContent = "Could not reach Home Agent log endpoint.";
+          logsStatusMeta.textContent = "Offline";
+        }
+      }
+
+      function openLogsModal(initialService) {
+        openModalEl(logsModal, btnLogsClose);
+        loadLogs(initialService || "supervisor");
+      }
+
+      function closeLogsModal() {
+        closeModalEl(logsModal);
+      }
+
+      // ── Web UI Settings Modal ───────────────────────────────────────
       const settingsModal = document.getElementById("settings-modal");
       const btnSettings = document.getElementById("btn-settings");
       const btnSettingsClose = document.getElementById("btn-settings-close");
@@ -3042,8 +3760,20 @@
       const btnToggleKeyVis = document.getElementById("btn-toggle-key-vis");
       const btnClearGeminiKey = document.getElementById("btn-clear-gemini-key");
 
+      let settingsLoaded = false;
       let settingsSaving = false;
       let clearGeminiKeyQueued = false;
+      let savedGeminiKeySet = false;
+      let loadedSettingsSnapshot = null;
+
+      function applyGeminiKeyMask(masked) {
+        setGeminiKeyInput.classList.toggle("masked", masked);
+        if (!supportsTextSecurity) {
+          setGeminiKeyInput.type = masked ? "password" : "text";
+          setGeminiKeyInput.autocomplete = masked ? "new-password" : "off";
+        }
+        btnToggleKeyVis.textContent = masked ? "Show" : "Hide";
+      }
 
       function setSettingsStatus(msg, cls) {
         settingsStatus.textContent = msg || "";
@@ -3072,6 +3802,7 @@
       }
 
       function populateSettingsForm(cfg) {
+        loadedSettingsSnapshot = cfg;
         document.getElementById("set-default-ui").value = cfg.default_ui || "switcher";
         document.getElementById("set-terminal-theme").value = cfg.terminal_theme || "dark";
         document.getElementById("set-working-directory").value = cfg.working_directory || "/homeassistant";
@@ -3093,23 +3824,30 @@
         document.getElementById("set-terminal-persistence").checked = cfg.terminal_persistence !== false;
 
         setGeminiKeyInput.value = "";
-        setGeminiKeyInput.classList.add("masked");
-        btnToggleKeyVis.textContent = "Show";
+        applyGeminiKeyMask(true);
         clearGeminiKeyQueued = false;
-        updateGeminiKeyPill(Boolean(cfg.gemini_api_key_set));
+        savedGeminiKeySet = Boolean(cfg.gemini_api_key_set);
+        updateGeminiKeyPill(savedGeminiKeySet);
       }
 
       async function openSettingsModal() {
+        settingsLoaded = false;
+        resetDefaultsConfirm();
+        btnSettingsSave.disabled = true;
+        btnSettingsDefaults.disabled = true;
         setSettingsStatus("Loading…", "");
-        settingsModal.classList.add("open");
+        openModalEl(settingsModal, btnSettingsClose);
         try {
-          const resp = await fetch("api/settings", { cache: "no-store" });
-          const data = await resp.json();
-          if (data.ok && data.settings) {
+          const resp = await fetch(apiUrl("api/settings"), { cache: "no-store" });
+          const data = await readJsonSafe(resp);
+          if (resp.ok && data.ok && data.settings) {
             populateSettingsForm(data.settings);
+            settingsLoaded = true;
+            btnSettingsSave.disabled = false;
+            btnSettingsDefaults.disabled = false;
             setSettingsStatus("", "");
           } else {
-            setSettingsStatus("Could not load settings", "err");
+            setSettingsStatus(data.error || "Could not load settings", "err");
           }
         } catch (err) {
           console.error("Failed to load Home Agent settings", err);
@@ -3119,11 +3857,25 @@
 
       function closeSettingsModal() {
         if (settingsSaving) return;
-        settingsModal.classList.remove("open");
+        resetDefaultsConfirm();
+        closeModalEl(settingsModal);
       }
 
       async function saveSettings(resetDefaults) {
-        if (settingsSaving) return;
+        if (settingsSaving || !settingsLoaded) return;
+        if (resetDefaults) {
+          const now = Date.now();
+          if (now > state.defaultsConfirmUntil) {
+            state.defaultsConfirmUntil = now + 5000;
+            btnSettingsDefaults.classList.add("confirming");
+            btnSettingsDefaults.textContent = "Confirm reset?";
+            state.defaultsConfirmTimer = setTimeout(resetDefaultsConfirm, 5000);
+            return;
+          }
+          resetDefaultsConfirm();
+        }
+
+        const prevCfg = loadedSettingsSnapshot || {};
         settingsSaving = true;
         btnSettingsSave.disabled = true;
         btnSettingsDefaults.disabled = true;
@@ -3155,34 +3907,48 @@
                 clear_gemini_api_key: clearGeminiKeyQueued,
               };
 
-          const resp = await fetch("api/settings", {
+          const resp = await fetch(apiUrl("api/settings"), {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payload),
           });
-          const data = await resp.json();
-          if (data.ok && data.settings) {
-            populateSettingsForm(data.settings);
+          const data = await readJsonSafe(resp);
+          if (resp.ok && data.ok && data.settings) {
+            const nextCfg = data.settings;
+            populateSettingsForm(nextCfg);
             if (data.status) {
               renderStatus(data.status);
             }
+            const piNeedsReload =
+              resetDefaults ||
+              prevCfg.enable_pi_web !== nextCfg.enable_pi_web ||
+              prevCfg.working_directory !== nextCfg.working_directory ||
+              prevCfg.gemini_api_key_set !== nextCfg.gemini_api_key_set;
+            const termNeedsReload =
+              resetDefaults ||
+              prevCfg.terminal_font_size !== nextCfg.terminal_font_size ||
+              prevCfg.terminal_theme !== nextCfg.terminal_theme ||
+              prevCfg.terminal_persistence !== nextCfg.terminal_persistence ||
+              prevCfg.working_directory !== nextCfg.working_directory;
+            if (piNeedsReload) reloadIframe("pi");
+            if (termNeedsReload) reloadIframe("terminal");
             setSettingsStatus(resetDefaults ? "Defaults restored & applied" : "Saved & applied", "ok");
           } else {
-            setSettingsStatus(data.error || "Save failed", "err");
+            setSettingsStatus(data.error || ("Save failed (HTTP " + resp.status + ")"), "err");
           }
         } catch (err) {
           console.error("Failed to save Home Agent settings", err);
           setSettingsStatus("Could not reach Home Agent", "err");
         } finally {
           settingsSaving = false;
-          btnSettingsSave.disabled = false;
-          btnSettingsDefaults.disabled = false;
+          btnSettingsSave.disabled = !settingsLoaded;
+          btnSettingsDefaults.disabled = !settingsLoaded;
         }
       }
 
       async function refresh() {
         try {
-          const resp = await fetch("api/status", { cache: "no-store" });
+          const resp = await fetch(apiUrl("api/status"), { cache: "no-store" });
           if (resp.ok) {
             renderStatus(await resp.json());
           }
@@ -3192,11 +3958,31 @@
         }
       }
 
-      tabs.forEach((btn) => btn.addEventListener("click", () => selectTab(btn.dataset.tab)));
+      // Tab click + keyboard navigation
+      tabs.forEach((btn, idx) => {
+        btn.addEventListener("click", () => selectTab(btn.dataset.tab));
+        btn.addEventListener("keydown", (ev) => {
+          let nextIdx = -1;
+          if (ev.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+          else if (ev.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+          else if (ev.key === "Home") nextIdx = 0;
+          else if (ev.key === "End") nextIdx = tabs.length - 1;
+          if (nextIdx >= 0) {
+            ev.preventDefault();
+            tabs[nextIdx].focus();
+            selectTab(tabs[nextIdx].dataset.tab);
+          }
+        });
+      });
+
       presetButtons.forEach((btn) => btn.addEventListener("click", () => setPermissionPreset(btn.dataset.preset)));
       chkAutoSeedWelcome.addEventListener("change", () => { state.auditOptTouched = true; });
+      btnErrorDismiss.addEventListener("click", () => showError(""));
       btnSetup.addEventListener("click", () => launchOneClickSetup(false));
       btnResume.addEventListener("click", () => toggleRemoteControl(true));
+      btnSkipWelcome.addEventListener("click", skipWelcomeAudit);
+      btnAgyRestart.addEventListener("click", () => restartService("agy-remote-control", btnAgyRestart));
+      btnAgyLogs.addEventListener("click", () => openLogsModal("agy-remote-control"));
       btnPause.addEventListener("click", () => toggleRemoteControl(false));
       btnLogout.addEventListener("click", handleSignOutClick);
       btnRenameDevice.addEventListener("click", () => {
@@ -3205,14 +3991,34 @@
       });
       renameForm.addEventListener("submit", saveDeviceRename);
       btnRenameCancel.addEventListener("click", closeDeviceRename);
+
+      btnLogs.addEventListener("click", () => openLogsModal("supervisor"));
+      btnLogsClose.addEventListener("click", closeLogsModal);
+      logsServiceSelect.addEventListener("change", () => loadLogs());
+      btnLogsRefresh.addEventListener("click", () => loadLogs());
+      btnLogsRestart.addEventListener("click", () => restartService(logsServiceSelect.value, btnLogsRestart));
+      btnLogsCopy.addEventListener("click", async () => {
+        try {
+          await navigator.clipboard.writeText(logsOutput.textContent || "");
+          btnLogsCopy.textContent = "Copied";
+          setTimeout(() => { btnLogsCopy.textContent = "Copy"; }, 1800);
+        } catch (_err) {
+          btnLogsCopy.textContent = "Copy failed";
+          setTimeout(() => { btnLogsCopy.textContent = "Copy"; }, 1800);
+        }
+      });
+      logsModal.addEventListener("click", (ev) => {
+        if (ev.target === logsModal) closeLogsModal();
+      });
+
       btnSettings.addEventListener("click", openSettingsModal);
       btnSettingsClose.addEventListener("click", closeSettingsModal);
       btnSettingsCancel.addEventListener("click", closeSettingsModal);
       btnSettingsSave.addEventListener("click", () => saveSettings(false));
       btnSettingsDefaults.addEventListener("click", () => saveSettings(true));
       btnToggleKeyVis.addEventListener("click", () => {
-        const masked = setGeminiKeyInput.classList.toggle("masked");
-        btnToggleKeyVis.textContent = masked ? "Show" : "Hide";
+        const currentlyMasked = setGeminiKeyInput.classList.contains("masked");
+        applyGeminiKeyMask(!currentlyMasked);
       });
       btnClearGeminiKey.addEventListener("click", () => {
         setGeminiKeyInput.value = "";
@@ -3224,35 +4030,57 @@
           clearGeminiKeyQueued = false;
           setGeminiKeyPill.textContent = "New key ready";
           setGeminiKeyPill.className = "secret-pill saved";
+        } else {
+          updateGeminiKeyPill(savedGeminiKeySet);
         }
       });
       settingsModal.addEventListener("click", (ev) => {
         if (ev.target === settingsModal) closeSettingsModal();
       });
+
       btnResetAll.addEventListener("click", openResetModal);
       btnResetCancel.addEventListener("click", closeResetModal);
       btnResetConfirm.addEventListener("click", confirmResetAll);
       resetModal.addEventListener("click", (ev) => {
         if (ev.target === resetModal) closeResetModal();
       });
+
+      document.getElementById("btn-pi-auth-settings").addEventListener("click", openSettingsModal);
+      document.getElementById("btn-pi-auth-term").addEventListener("click", () => selectTab("terminal"));
+      document.getElementById("btn-pi-pane-settings").addEventListener("click", openSettingsModal);
+      btnRestartPi.addEventListener("click", () => restartService("pi-web", btnRestartPi));
+      btnBrowserStart.addEventListener("click", startCompanionBrowser);
+
       document.addEventListener("keydown", (ev) => {
         if (ev.key === "Escape") {
-          if (settingsModal.classList.contains("open")) closeSettingsModal();
+          if (logsModal.classList.contains("open")) closeLogsModal();
+          else if (settingsModal.classList.contains("open")) closeSettingsModal();
           else if (resetModal.classList.contains("open")) closeResetModal();
           else if (state.renameOpen) closeDeviceRename();
         }
       });
+
       document.getElementById("btn-hide-setup").addEventListener("click", () => hideSetupDrawer(false));
       btnSwitchPi.addEventListener("click", () => selectTab("pi"));
       document.getElementById("btn-refresh").addEventListener("click", refresh);
       document.getElementById("btn-popout").addEventListener("click", () => {
-        if (state.activeTab === "pi") window.open("pi/", "_blank", "noopener");
-        else if (state.activeTab === "terminal") window.open("terminal/", "_blank", "noopener");
+        if (state.activeTab === "pi") window.open(apiUrl("pi/"), "_blank", "noopener");
+        else if (state.activeTab === "terminal") window.open(apiUrl("terminal/"), "_blank", "noopener");
         else window.open("https://antigravity.google.com", "_blank", "noopener");
       });
 
+      document.addEventListener("visibilitychange", () => {
+        if (!document.hidden) {
+          refresh();
+        }
+      });
+
       refresh();
-      setInterval(refresh, 10000);
+      setInterval(() => {
+        if (!document.hidden) {
+          refresh();
+        }
+      }, 10000);
     })();
   </script>
 </body>

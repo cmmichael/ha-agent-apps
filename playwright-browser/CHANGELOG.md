@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.1.2
+
+- Hardened CDP bridge security: removed `--remote-allow-origins=*` from Chromium and rejected HTTP/WebSocket requests carrying a browser `Origin` header with `403 Forbidden`, preventing cross-origin CDP hijacking from pages under test.
+- Dropped Chromium process privileges from `root` to the image's non-root `pwuser` account.
+- Added configurable `idle_timeout_minutes` (default `15`, `0` to disable) so Chromium shuts down cleanly when idle (ignoring local Docker healthchecks) to reclaim RAM on small hosts; `ha-browser` restarts it on demand.
+- Enabled `init: true`, added `SIGCHLD` orphan reaping, pruned stale `/tmp/playwright-chrome-*` directories on boot, capped HTTP request bodies at 1 MiB, handled empty `204`/`304`/`HEAD` responses, and properly cancelled sibling WebSocket relay tasks on EOF.
+
 ## 0.1.1
 
 - Hardcoded the immutable multi-arch OCI manifest-index digest for `mcr.microsoft.com/playwright:v1.66.1-noble` directly in `Dockerfile` and removed `build.yaml` so Home Assistant Supervisor's `RE_DOCKER_IMAGE_BUILD` validation cannot fall back to Alpine.

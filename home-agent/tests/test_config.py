@@ -112,6 +112,30 @@ class TestConfig(unittest.TestCase):
         long_opts = parse_options({"agy_remote_name": "x" * 100})
         self.assertEqual(len(long_opts.agy_remote_name), 64)
 
+    def test_working_directory_and_npm_package_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            resolved = str(pathlib.Path(tmp).resolve())
+            self.assertEqual(config_mod.validate_working_directory(tmp), resolved)
+        with self.assertRaises(ValueError):
+            config_mod.validate_working_directory("relative/path")
+        with self.assertRaises(ValueError):
+            config_mod.validate_working_directory("/nonexistent/home-agent-dir-xyz")
+        with self.assertRaises(ValueError):
+            config_mod.validate_working_directory("/homeassistant/../../etc")
+
+        self.assertTrue(config_mod.validate_npm_package_spec("yaml@2.5.0"))
+        self.assertTrue(config_mod.validate_npm_package_spec("@scope/pkg-name@^1.2.3"))
+        for bad in ("--registry=https://evil.example", "https://evil.example/pkg.tgz", "pkg;rm -rf /", "file:../local"):
+            self.assertFalse(config_mod.validate_npm_package_spec(bad), f"Should reject {bad}")
+
+    def test_corrupt_settings_file_is_backed_up(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            bad = pathlib.Path(tmp) / "settings.json"
+            bad.write_text("{corrupt", encoding="utf-8")
+            opts = load_options(bad)
+            self.assertEqual(opts.working_directory, "/homeassistant")
+            self.assertTrue((pathlib.Path(tmp) / "settings.json.corrupt").is_file())
+
 
 if __name__ == "__main__":
     unittest.main()

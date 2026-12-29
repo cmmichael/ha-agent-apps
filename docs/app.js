@@ -53,11 +53,11 @@
       visual: null,
       code:
         '<span class="add">+ alias: Hallway Bedtime Dim</span>\n' +
-        '<span class="add">+ trigger:</span>\n' +
-        '<span class="add">+   - platform: time</span>\n' +
+        '<span class="add">+ triggers:</span>\n' +
+        '<span class="add">+   - trigger: time</span>\n' +
         '<span class="add">+     at: "22:00:00"</span>\n' +
-        '<span class="add">+ action:</span>\n' +
-        '<span class="add">+   - service: light.turn_on</span>\n' +
+        '<span class="add">+ actions:</span>\n' +
+        '<span class="add">+   - action: light.turn_on</span>\n' +
         '<span class="add">+     target: { area_id: hallway }</span>\n' +
         '<span class="add">+     data: { brightness_pct: 15, transition: 4 }</span>',
     },
@@ -104,9 +104,10 @@
   const ORDER = ["dashboards", "devices", "config", "backup", "diagnose"];
   const CYCLE_MS = 5500;
   const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const supportsHover = !window.matchMedia || window.matchMedia("(hover: hover) and (pointer: fine)").matches;
 
   const wrapEl = document.getElementById("showcase-wrap");
-  const tabs = document.querySelectorAll(".scenario-tab");
+  const tabs = Array.from(document.querySelectorAll(".scenario-tab"));
   const bodyEl = document.getElementById("showcase-body");
 
   const panels = {};
@@ -116,8 +117,10 @@
       const item = SCENARIOS[key];
       const panel = document.createElement("div");
       panel.className = "scenario-panel";
+      panel.id = `panel-${key}`;
       panel.dataset.scenario = key;
       panel.setAttribute("role", "tabpanel");
+      panel.setAttribute("aria-labelledby", `tab-${key}`);
       panel.setAttribute("aria-hidden", "true");
       panel.innerHTML =
         `<div class="msg-user">${item.prompt}</div>` +
@@ -142,7 +145,10 @@
   let cycleTimer = null;
   let remainingMs = CYCLE_MS;
   let cycleStartedAt = 0;
-  let paused = false;
+  let hoverPaused = false;
+  let focusPaused = false;
+  let hiddenPaused = document.hidden;
+  let isPaused = false;
 
   if (wrapEl) {
     wrapEl.style.setProperty("--cycle-ms", `${CYCLE_MS}ms`);
@@ -155,8 +161,12 @@
     }
   }
 
+  function shouldPause() {
+    return reducedMotion || hoverPaused || focusPaused || hiddenPaused;
+  }
+
   function scheduleNext(delayMs) {
-    if (reducedMotion || paused) return;
+    if (shouldPause()) return;
     clearCycleTimer();
     remainingMs = delayMs;
     cycleStartedAt = Date.now();
@@ -164,6 +174,23 @@
       currentIdx = (currentIdx + 1) % ORDER.length;
       renderScenario(ORDER[currentIdx], true);
     }, delayMs);
+  }
+
+  function syncPauseState() {
+    const nextPaused = shouldPause();
+    if (nextPaused === isPaused) return;
+    isPaused = nextPaused;
+    if (isPaused) {
+      clearCycleTimer();
+      if (cycleStartedAt > 0) {
+        const elapsed = Date.now() - cycleStartedAt;
+        remainingMs = Math.max(400, remainingMs - elapsed);
+      }
+      if (wrapEl) wrapEl.classList.add("paused");
+    } else {
+      if (wrapEl) wrapEl.classList.remove("paused");
+      scheduleNext(remainingMs);
+    }
   }
 
   function renderScenario(key, restartTimer) {
@@ -176,6 +203,7 @@
       const active = btn.dataset.scenario === key;
       btn.classList.remove("active");
       btn.setAttribute("aria-selected", active ? "true" : "false");
+      btn.setAttribute("tabindex", active ? "0" : "-1");
       if (active) {
         void btn.offsetWidth;
         btn.classList.add("active");
@@ -190,39 +218,61 @@
 
     if (restartTimer) {
       remainingMs = CYCLE_MS;
-      scheduleNext(CYCLE_MS);
+      if (!shouldPause()) {
+        scheduleNext(CYCLE_MS);
+      }
     }
   }
 
-  function pauseCycle() {
-    if (paused || reducedMotion) return;
-    paused = true;
-    clearCycleTimer();
-    const elapsed = Date.now() - cycleStartedAt;
-    remainingMs = Math.max(400, remainingMs - elapsed);
-    if (wrapEl) wrapEl.classList.add("paused");
-  }
-
-  function resumeCycle() {
-    if (!paused || reducedMotion) return;
-    paused = false;
-    if (wrapEl) wrapEl.classList.remove("paused");
-    scheduleNext(remainingMs);
-  }
-
-  tabs.forEach((btn) => {
+  tabs.forEach((btn, idx) => {
     btn.addEventListener("click", () => renderScenario(btn.dataset.scenario, true));
+    btn.addEventListener("keydown", (ev) => {
+      let targetIdx = null;
+      if (ev.key === "ArrowRight") targetIdx = (idx + 1) % tabs.length;
+      else if (ev.key === "ArrowLeft") targetIdx = (idx - 1 + tabs.length) % tabs.length;
+      else if (ev.key === "Home") targetIdx = 0;
+      else if (ev.key === "End") targetIdx = tabs.length - 1;
+      if (targetIdx !== null) {
+        ev.preventDefault();
+        const nextBtn = tabs[targetIdx];
+        renderScenario(nextBtn.dataset.scenario, true);
+        nextBtn.focus();
+      }
+    });
   });
 
   if (wrapEl) {
-    wrapEl.addEventListener("mouseenter", pauseCycle);
-    wrapEl.addEventListener("mouseleave", resumeCycle);
-    wrapEl.addEventListener("focusin", pauseCycle);
+    if (supportsHover) {
+      wrapEl.addEventListener("mouseenter", () => {
+        hoverPaused = true;
+        syncPauseState();
+      });
+      wrapEl.addEventListener("mouseleave", () => {
+        hoverPaused = false;
+        syncPauseState();
+      });
+    }
+    wrapEl.addEventListener("focusin", () => {
+      focusPaused = true;
+      syncPauseState();
+    });
     wrapEl.addEventListener("focusout", (ev) => {
-      if (!wrapEl.contains(ev.relatedTarget)) resumeCycle();
+      if (!wrapEl.contains(ev.relatedTarget)) {
+        focusPaused = false;
+        syncPauseState();
+      }
     });
   }
 
+  document.addEventListener("visibilitychange", () => {
+    hiddenPaused = document.hidden;
+    syncPauseState();
+  });
+
+  if (shouldPause()) {
+    isPaused = true;
+    if (wrapEl) wrapEl.classList.add("paused");
+  }
   renderScenario("dashboards", true);
 
   // Interactive room light toggles on the 3D Three.js floorplan mock
@@ -248,6 +298,7 @@
   // Copy repository URL button
   const copyBtn = document.getElementById("btn-copy-repo");
   const repoUrlEl = document.getElementById("repo-url-text");
+  let copyResetTimer = null;
   if (copyBtn && repoUrlEl) {
     copyBtn.addEventListener("click", async () => {
       const text = repoUrlEl.textContent.trim();
@@ -262,8 +313,12 @@
         sel.addRange(range);
         copyBtn.textContent = "Selected";
       }
-      window.setTimeout(() => {
+      if (copyResetTimer !== null) {
+        window.clearTimeout(copyResetTimer);
+      }
+      copyResetTimer = window.setTimeout(() => {
         copyBtn.textContent = "Copy URL";
+        copyResetTimer = null;
       }, 2000);
     });
   }

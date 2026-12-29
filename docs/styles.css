@@ -82,6 +82,18 @@ button {
   font-family: inherit;
 }
 
+a:focus-visible,
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+#top,
+.section[id] {
+  scroll-margin-top: 76px;
+}
+
 code {
   font-family: var(--font-mono);
   font-size: 0.9em;
@@ -374,7 +386,7 @@ code {
   height: 2.5px;
   background: var(--accent);
   transform-origin: left center;
-  animation: scenarioProgress var(--cycle-ms, 5000ms) linear forwards;
+  animation: scenarioProgress var(--cycle-ms, 5500ms) linear forwards;
 }
 
 .showcase-wrap.paused .scenario-tab.active::after {
@@ -1673,6 +1685,41 @@ code {
 
   .nav-actions .btn-ghost {
     display: none;
+  }
+
+  .comparison-scroll {
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .comparison-table {
+    min-width: 540px;
+  }
+
+  .comparison-table th,
+  .comparison-table td {
+    padding: 13px 14px;
+    font-size: 13px;
+  }
+
+  .fp-label {
+    font-size: 9.5px;
+    padding: 3px 6px;
+  }
+
+  .fp-puck {
+    width: 11px;
+    height: 11px;
+  }
+
+  .fp-mini-tag {
+    font-size: 9px;
+    padding: 3px 5px;
+    gap: 4px;
+  }
+
+  .hero-fp-badge {
+    font-size: 9px;
+    padding: 3px 6px;
   }
 }
 

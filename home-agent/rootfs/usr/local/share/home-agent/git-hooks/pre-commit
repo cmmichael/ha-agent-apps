@@ -1,2 +1,3 @@
 #!/usr/bin/env bash
+set -euo pipefail
 exec /usr/local/bin/ha-git-guard check "$(git rev-parse --show-toplevel)"

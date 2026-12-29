@@ -4,31 +4,39 @@
 Usage:
   ha-git-guard check [repo-path]                Scan staged files for secrets and YAML/JSON syntax errors
   ha-git-guard install [repo-path] [--force]    Wire core.hooksPath (refuses to overwrite an existing hook without --force)
+  ha-git-guard uninstall [repo-path]            Remove ha-git-guard's core.hooksPath entry if active
+  ha-git-guard status [repo-path]               Show whether ha-git-guard is active in the repository
 """
 
 from __future__ import annotations
 
 import argparse
 import json
+import os
 import pathlib
 import re
 import subprocess
 import sys
 
+HOOKS_DIR = pathlib.Path("/usr/local/share/home-agent/git-hooks")
+
 SECRET_PATH_PATTERNS = (
-    re.compile(r"(^|/)secrets\.yaml$"),
-    re.compile(r"(^|/)\.git-credentials$"),
-    re.compile(r"(^|/)\.netrc$"),
-    re.compile(r"(^|/)\.env(\.[^/]+)?$"),
-    re.compile(r"^\.cloud/"),
+    re.compile(r"(^|/)secrets\.yaml$", re.IGNORECASE),
+    re.compile(r"(^|/)\.git-credentials$", re.IGNORECASE),
+    re.compile(r"(^|/)\.netrc$", re.IGNORECASE),
+    re.compile(r"(^|/)\.env(\.[^/]+)?$", re.IGNORECASE),
+    re.compile(r"^\.cloud/", re.IGNORECASE),
     re.compile(
-        r"^\.storage/(auth|auth_provider\..*|auth_module\..*|core\.config_entries|"
-        r"application_credentials|cloud.*|hassio.*|mobile_app|onboarding|person)$"
+        r"^\.storage/(auth|auth_provider\..*|auth_module\..*|core\.config|core\.config_entries|"
+        r"application_credentials|backup.*|cloud.*|hassio.*|homekit.*|matter.*|mobile_app|"
+        r"onboarding|person|thread.*|zha\.storage)$",
+        re.IGNORECASE,
     ),
-    re.compile(r"(^|/)home-assistant_v2\.db"),
-    re.compile(r"(^|/)zigbee\.db"),
-    re.compile(r"(^|/)SERVICE_ACCOUNT\.json$"),
-    re.compile(r"\.(pem|key|p12|pfx|jks|ppk|kdbx|token)$"),
+    re.compile(r"(^|/)home-assistant_v2\.db", re.IGNORECASE),
+    re.compile(r"(^|/)home-assistant\.log", re.IGNORECASE),
+    re.compile(r"(^|/)zigbee\.db", re.IGNORECASE),
+    re.compile(r"(^|/)SERVICE_ACCOUNT\.json$", re.IGNORECASE),
+    re.compile(r"\.(pem|key|p12|pfx|jks|ppk|kdbx|token)$", re.IGNORECASE),
 )
 
 SECRET_CONTENT_PATTERNS = (
@@ -38,7 +46,10 @@ SECRET_CONTENT_PATTERNS = (
     ("Google API key", re.compile(rb"\bAIza[0-9A-Za-z_-]{35}\b")),
     ("Anthropic API key", re.compile(rb"\bsk-ant-[A-Za-z0-9_-]{20,}\b")),
     ("OpenAI-style API key", re.compile(rb"\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}\b")),
-    ("JWT / HA long-lived token", re.compile(rb"\beyJhbGciOi[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")),
+    ("AWS access key", re.compile(rb"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
+    ("GitLab personal access token", re.compile(rb"\bglpat-[A-Za-z0-9_-]{20,}\b")),
+    ("Slack token", re.compile(rb"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
+    ("JWT / HA long-lived token", re.compile(rb"\beyJ(?:hbGciOi|0eXAiOi)[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\b")),
 )
 
 
@@ -71,20 +82,57 @@ def _validate_yaml(content: bytes) -> str | None:
 
     HALoader.add_multi_constructor("!", _ha_tag)
     try:
-        yaml.load(content.decode("utf-8"), Loader=HALoader)
+        for _ in yaml.load_all(content.decode("utf-8-sig"), Loader=HALoader):
+            pass
         return None
     except Exception as exc:
         return str(exc)
 
 
+def _iter_staged_entries(repo: pathlib.Path) -> list[tuple[str, str]]:
+    """Return list of (new_mode, rel_path) for staged additions/modifications/renames."""
+    raw = _git(repo, "diff", "--cached", "--raw", "-z", "--diff-filter=ACMR")
+    parts = raw.split(b"\0")
+    entries: list[tuple[str, str]] = []
+    idx = 0
+    while idx < len(parts):
+        meta = parts[idx]
+        if not meta:
+            idx += 1
+            continue
+        meta_text = meta.decode("utf-8", errors="replace")
+        # Format: :<old_mode> <new_mode> <old_sha> <new_sha> <status>
+        fields = meta_text.lstrip(":").split()
+        if len(fields) < 5:
+            idx += 1
+            continue
+        new_mode = fields[1]
+        status = fields[4]
+        if status.startswith(("R", "C")):
+            # Rename/Copy emits old_path then new_path
+            if idx + 2 < len(parts):
+                rel = parts[idx + 2].decode("utf-8", errors="surrogateescape")
+                entries.append((new_mode, rel))
+            idx += 3
+        else:
+            if idx + 1 < len(parts):
+                rel = parts[idx + 1].decode("utf-8", errors="surrogateescape")
+                entries.append((new_mode, rel))
+            idx += 2
+    return entries
+
+
 def check_staged(repo: pathlib.Path) -> list[str]:
     errors: list[str] = []
-    raw_names = _git(repo, "diff", "--cached", "--name-only", "-z", "--diff-filter=ACMR")
-    files = [name.decode("utf-8", errors="surrogateescape") for name in raw_names.split(b"\0") if name]
+    entries = _iter_staged_entries(repo)
 
-    for rel in files:
+    for mode, rel in entries:
         if any(pat.search(rel) for pat in SECRET_PATH_PATTERNS):
             errors.append(f"Secret or runtime database staged: {rel}")
+            continue
+
+        # Skip submodules (160000) and symlinks (120000) for blob/syntax checks
+        if mode in ("160000", "120000"):
             continue
 
         blob = _git(repo, "show", f":{rel}")
@@ -103,15 +151,66 @@ def check_staged(repo: pathlib.Path) -> list[str]:
                 errors.append(f"YAML syntax error in {rel}: {err}")
         elif lower.endswith(".json") or rel.startswith(".storage/"):
             try:
-                json.loads(blob.decode("utf-8"))
+                json.loads(blob.decode("utf-8-sig"))
             except Exception as exc:
                 errors.append(f"JSON syntax error in {rel}: {exc}")
 
     return errors
 
 
+def _default_pre_commit_path(repo: pathlib.Path) -> pathlib.Path | None:
+    res = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--git-path", "hooks/pre-commit"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return None
+    raw = res.stdout.strip()
+    if not raw:
+        return None
+    p = pathlib.Path(raw)
+    return p if p.is_absolute() else (repo / p)
+
+
 def install_hook(repo: pathlib.Path, *, force: bool = False) -> int:
-    hooks_dir = pathlib.Path("/usr/local/share/home-agent/git-hooks")
+    try:
+        existing = subprocess.run(
+            ["git", "-C", str(repo), "config", "--local", "--get", "core.hooksPath"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        current = existing.stdout.strip()
+        if current and current != str(HOOKS_DIR) and not force:
+            print(
+                f"Refusing to overwrite existing git core.hooksPath ({current}) in {repo}.\n"
+                "Note: paths inside one Home Assistant App container are invisible to other Apps.\n"
+                "Re-run with --force only if you intentionally want to replace it.",
+                file=sys.stderr,
+            )
+            return 1
+
+        default_hook = _default_pre_commit_path(repo)
+        if not current and default_hook is not None and default_hook.is_file() and os.access(default_hook, os.X_OK) and not force:
+            print(
+                f"Refusing to override existing executable pre-commit hook ({default_hook}) in {repo}.\n"
+                "Setting core.hooksPath would bypass .git/hooks/pre-commit.\n"
+                "Re-run with --force only if you intentionally want to replace it.",
+                file=sys.stderr,
+            )
+            return 1
+
+        subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath", str(HOOKS_DIR)], check=True)
+        print(f"Configured git core.hooksPath -> {HOOKS_DIR} in {repo}")
+        return 0
+    except (subprocess.CalledProcessError, OSError) as exc:
+        print(f"ha-git-guard: failed to install hook in {repo}: {exc}", file=sys.stderr)
+        return 2
+
+
+def uninstall_hook(repo: pathlib.Path) -> int:
     existing = subprocess.run(
         ["git", "-C", str(repo), "config", "--local", "--get", "core.hooksPath"],
         capture_output=True,
@@ -119,30 +218,68 @@ def install_hook(repo: pathlib.Path, *, force: bool = False) -> int:
         check=False,
     )
     current = existing.stdout.strip()
-    if current and current != str(hooks_dir) and not force:
+    if not current:
+        print(f"No local core.hooksPath configured in {repo}.")
+        return 0
+    if current != str(HOOKS_DIR):
         print(
-            f"Refusing to overwrite existing git core.hooksPath ({current}) in {repo}.\n"
-            "Note: paths inside one Home Assistant App container are invisible to other Apps.\n"
-            "Re-run with --force only if you intentionally want to replace it.",
+            f"Refusing to unset core.hooksPath ({current}) because it is not managed by ha-git-guard.",
             file=sys.stderr,
         )
         return 1
+    subprocess.run(["git", "-C", str(repo), "config", "--local", "--unset", "core.hooksPath"], check=True)
+    print(f"Removed ha-git-guard core.hooksPath from {repo}")
+    return 0
 
-    subprocess.run(["git", "-C", str(repo), "config", "core.hooksPath", str(hooks_dir)], check=True)
-    print(f"Configured git core.hooksPath -> {hooks_dir} in {repo}")
+
+def status_hook(repo: pathlib.Path) -> int:
+    res = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--is-inside-work-tree"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        print(json.dumps({"repo": str(repo), "is_git_repo": False, "installed": False}))
+        return 1
+    existing = subprocess.run(
+        ["git", "-C", str(repo), "config", "--local", "--get", "core.hooksPath"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    current = existing.stdout.strip()
+    default_hook = _default_pre_commit_path(repo)
+    has_default = bool(default_hook is not None and default_hook.is_file() and os.access(default_hook, os.X_OK))
+    print(
+        json.dumps(
+            {
+                "repo": str(repo),
+                "is_git_repo": True,
+                "installed": current == str(HOOKS_DIR),
+                "hooks_path": current,
+                "default_pre_commit_executable": has_default,
+            },
+            indent=2,
+        )
+    )
     return 0
 
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Home Assistant Git pre-commit safety guard.")
-    parser.add_argument("action", choices=("check", "install"))
+    parser.add_argument("action", choices=("check", "install", "uninstall", "status"))
     parser.add_argument("repo", nargs="?", default="/homeassistant")
-    parser.add_argument("--force", action="store_true", help="Overwrite an existing git core.hooksPath during install")
+    parser.add_argument("--force", action="store_true", help="Overwrite an existing git hook during install")
     args = parser.parse_args(argv)
 
     repo = pathlib.Path(args.repo)
     if args.action == "install":
         return install_hook(repo, force=args.force)
+    if args.action == "uninstall":
+        return uninstall_hook(repo)
+    if args.action == "status":
+        return status_hook(repo)
 
     try:
         errors = check_staged(repo)
